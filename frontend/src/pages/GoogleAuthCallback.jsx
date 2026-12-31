@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { Loader2 } from "lucide-react";
+import AuthLayout from "../components/auth/AuthLayout";
 
 const ERROR_MESSAGES = {
   google_denied: "Google sign-in was cancelled.",
@@ -46,11 +48,12 @@ export default function GoogleAuthCallback() {
   }, [navigate, params]);
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50">
-      <div className="text-center">
-        <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto" />
-        <p className="mt-4 text-gray-600">Completing Google sign-in…</p>
+    <AuthLayout variant="recovery">
+      <div className="auth-state-page" role="status" aria-live="polite">
+        <Loader2 className="auth-spinner auth-state-icon" size={30} aria-hidden="true" />
+        <h2>Completing Google sign-in</h2>
+        <p>Please wait while we complete your authentication.</p>
       </div>
-    </div>
+    </AuthLayout>
   );
 }

@@ -1,11 +1,12 @@
 import { lazy, Suspense } from "react";
-import { Route, Routes, Navigate, useLocation } from "react-router-dom";
+import { Route, Routes, Navigate, Outlet, useLocation } from "react-router-dom";
 import { Toaster } from "react-hot-toast";
 import { useAuth } from "./context/AuthContext";
 import { BadgeProvider } from "./context/BadgeContext";
 
 // ─── LAZY LOADED PAGES & COMPONENTS ─────────────────────────────────────────
 const Login = lazy(() => import("./pages/Login"));
+const Homepage = lazy(() => import("./pages/Homepage"));
 const GoogleAuthCallback = lazy(() => import("./pages/GoogleAuthCallback"));
 const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
 const ResetPassword = lazy(() => import("./pages/ResetPassword"));
@@ -28,6 +29,26 @@ const PageLoading = () => (
     <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
   </div>
 );
+
+const RootRoute = () => {
+  const { isAuthenticated } = useAuth();
+  const location = useLocation();
+
+  if (location.pathname === "/" && !isAuthenticated) {
+    return <Outlet />;
+  }
+
+  return (
+    <ProtectedRoute>
+      <Dashboard />
+    </ProtectedRoute>
+  );
+};
+
+const RootIndex = () => {
+  const { isAuthenticated } = useAuth();
+  return isAuthenticated ? <DashboardHome /> : <Homepage />;
+};
 
 // ────────────────────────────────────────────────────────────────────────────
 // 🔐 PROTECTED ROUTE GUARD
@@ -96,16 +117,9 @@ function App() {
           <Route path="/reset-password/:token" element={<ResetPassword />} />
 
           {/* 🔐 Protected Dashboard Routes */}
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <Dashboard />
-              </ProtectedRoute>
-            }
-          >
+          <Route path="/" element={<RootRoute />}>
             {/* Dashboard Shell - Sub-Routes */}
-            <Route index element={<DashboardHome />} />
+            <Route index element={<RootIndex />} />
             <Route path="employees" element={<Employees />} />
             <Route path="employees/:id" element={<EmployeeAccount />} />
             <Route path="attendance" element={<Attendance />} />

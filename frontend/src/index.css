@@ -1,3 +1,34 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  --sems-color-navy: #071C3D;
+  --sems-color-blue: #0866E5;
+  --sems-color-cyan: #00C9F2;
+  --sems-color-ice: #F5F8FC;
+  --sems-color-slate: #64748B;
+  --sems-color-white: #FFFFFF;
+  --sems-font-family: "SEMS Plus Jakarta Sans", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --sems-font-size-auth-heading: 32px;
+  --sems-font-size-auth-heading-compact: 30px;
+  --sems-font-size-body: 16px;
+  --sems-font-size-label: 14px;
+  --sems-font-size-validation: 13px;
+  --sems-font-weight-regular: 400;
+  --sems-font-weight-medium: 500;
+  --sems-font-weight-semibold: 600;
+  --sems-font-weight-bold: 700;
+  --sems-input-height: 50px;
+  --sems-button-height: 52px;
+  --sems-control-radius: 10px;
+  --sems-focus-ring: 0 0 0 3px rgba(8, 102, 229, 0.14);
+  --sems-shadow-button: 0 7px 18px rgba(7, 28, 61, 0.12);
+  --sems-transition-control: 180ms ease;
+  --sems-space-1: 4px;
+  --sems-space-2: 8px;
+  --sems-space-3: 12px;
+  --sems-space-4: 16px;
+  --sems-space-5: 20px;
+  --sems-space-6: 24px;
+}
