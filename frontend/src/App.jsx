@@ -23,6 +23,8 @@ const ManagerRoute = lazy(() => import("./components/ManagerRoute"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const Issues = lazy(() => import("./pages/Issues"));
 const Registrations = lazy(() => import("./pages/Registrations"));
+const MyProfile = lazy(() => import("./pages/MyProfile"));
+const EditEmployeeProfile = lazy(() => import("./pages/EditEmployeeProfile"));
 
 const PageLoading = () => (
   <div className="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-slate-900">
@@ -48,6 +50,11 @@ const RootRoute = () => {
 const RootIndex = () => {
   const { isAuthenticated } = useAuth();
   return isAuthenticated ? <DashboardHome /> : <Homepage />;
+};
+
+const EmployeeOnlyRoute = ({ children }) => {
+  const { user } = useAuth();
+  return user?.role === "Employee" ? children : <Navigate to="/" replace />;
 };
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -120,6 +127,22 @@ function App() {
           <Route path="/" element={<RootRoute />}>
             {/* Dashboard Shell - Sub-Routes */}
             <Route index element={<RootIndex />} />
+            <Route
+              path="my-profile"
+              element={
+                <EmployeeOnlyRoute>
+                  <MyProfile />
+                </EmployeeOnlyRoute>
+              }
+            />
+            <Route
+              path="edit-profile"
+              element={
+                <EmployeeOnlyRoute>
+                  <EditEmployeeProfile />
+                </EmployeeOnlyRoute>
+              }
+            />
             <Route path="employees" element={<Employees />} />
             <Route path="employees/:id" element={<EmployeeAccount />} />
             <Route path="attendance" element={<Attendance />} />

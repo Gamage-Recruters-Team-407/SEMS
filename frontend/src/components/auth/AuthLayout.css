@@ -1,11 +1,3 @@
-@font-face {
-  font-family: "SEMS Plus Jakarta Sans";
-  font-style: normal;
-  font-weight: 200 800;
-  font-display: swap;
-  src: url("@fontsource-variable/plus-jakarta-sans/files/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2");
-}
-
 .auth-shell {
   --auth-navy: var(--sems-color-navy);
   --auth-blue: var(--sems-color-blue);

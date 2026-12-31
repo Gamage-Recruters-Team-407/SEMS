@@ -3,6 +3,7 @@ import { Outlet, useNavigate, Link } from "react-router-dom";
 import { Menu, X, LogOut, CheckCircle, AlertCircle, Clock } from "lucide-react";
 import Sidebar from "../components/common/Sidebar";
 import BreakNotification from "../components/common/BreakNotification";
+import EmployeeWorkspaceLayout from "../components/employee/EmployeeWorkspaceLayout";
 import { useAuth } from "../context/AuthContext";
 import { useEmployeeProfile } from "../hooks/useEmployeeProfile";
 import API from "../services/api";
@@ -14,7 +15,12 @@ const Dashboard = () => {
   });
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const { employee } = useEmployeeProfile({
+  const {
+    employee,
+    loading: profileLoading,
+    error: profileError,
+    refetch: refetchProfile,
+  } = useEmployeeProfile({
     enabled: user?.role === "Employee",
   });
 
@@ -367,9 +373,12 @@ const Dashboard = () => {
 
     if (logoutRequired) {
       return (
-        <div className="bg-red-50 border border-red-155 rounded-md px-2 py-0.5 text-center flex items-center gap-1 text-[11px]">
-          <AlertCircle className="text-red-650" size={12} />
-          <span className="text-red-700 font-semibold">Working hours ended</span>
+        <div className="employee-workspace-attendance" aria-label="Attendance status">
+          <span className="employee-workspace-attendance__label">Attendance</span>
+          <span className="employee-workspace-attendance__state employee-workspace-attendance__state--ended">
+            <AlertCircle size={13} aria-hidden="true" />
+            Working hours ended
+          </span>
         </div>
       );
     }
@@ -377,53 +386,90 @@ const Dashboard = () => {
     const isLate = attendanceStatusText === "Late";
 
     return (
-      <div className="relative flex items-center gap-2 px-2 py-0.5 bg-gray-50 border border-gray-200 rounded-lg">
-        <span className="text-[11px] font-bold text-gray-550 hidden md:inline">Attendance:</span>
-
+      <div className="employee-workspace-attendance" aria-label="Attendance status">
+        <span className="employee-workspace-attendance__label">Attendance</span>
         {isAttendanceMarked ? (
-          <div className="flex items-center gap-1.5">
-            <span className={`text-[9px] px-1.5 py-0.25 rounded-full font-bold border whitespace-nowrap ${isLate
-              ? 'bg-amber-50 text-amber-700 border-amber-200'
-              : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-              }`}>
-              {isLate ? "⚠️ Late" : "✅ Present"}
+          <>
+            <span
+              className={`employee-workspace-attendance__state ${
+                isLate
+                  ? "employee-workspace-attendance__state--late"
+                  : "employee-workspace-attendance__state--present"
+              }`}
+            >
+              {isLate ? (
+                <AlertCircle size={13} aria-hidden="true" />
+              ) : (
+                <CheckCircle size={13} aria-hidden="true" />
+              )}
+              {isLate ? "Late" : "Present"}
             </span>
-            <span className="text-[11px] font-mono text-gray-500 flex items-center gap-0.5">
-              <Clock size={11} className="text-gray-400" />
-              {attendanceTime || 'N/A'}
+            <span className="employee-workspace-attendance__time">
+              <Clock size={13} aria-hidden="true" />
+              {attendanceTime || "Not provided"}
             </span>
-          </div>
+          </>
         ) : (
-          <span className="text-[11px] text-gray-400 whitespace-nowrap">
-            {timeStatus.message}
-          </span>
+          <>
+            <span className="employee-workspace-attendance__state">
+              {timeStatus.status === "late" ? (
+                <AlertCircle size={13} aria-hidden="true" />
+              ) : (
+                <Clock size={13} aria-hidden="true" />
+              )}
+              Not marked
+            </span>
+            <span className="employee-workspace-attendance__hint">
+              {timeStatus.message.replace(/^[^A-Za-z]+/, "").trim()}
+            </span>
+          </>
         )}
 
         {!isAttendanceMarked && (
           <button
             onClick={markAttendance}
             disabled={attendanceLoading || !loginAllowed}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap ${!loginAllowed
-              ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
-              : 'bg-indigo-650 hover:bg-indigo-700 text-white'
-              }`}
+            type="button"
+            className="employee-workspace-attendance__check-in"
+            aria-label="Mark attendance"
           >
-            <CheckCircle size={11} />
-            {attendanceLoading ? "Marking..." : "Mark Attendance"}
+            {attendanceLoading ? "Marking..." : "Mark attendance"}
           </button>
         )}
 
         {attendanceMessage && (
-          <div className={`absolute top-full mt-1 right-0 z-50 p-1.5 rounded-lg text-[10px] shadow-lg border whitespace-nowrap ${attendanceMessage.type === "success" ? "bg-green-50 text-green-700 border-green-200" :
-            attendanceMessage.type === "warning" ? "bg-amber-50 text-amber-700 border-amber-200" :
-              "bg-red-50 text-red-700 border-red-200"
-            }`}>
+          <div
+            className={`employee-workspace-attendance__message employee-workspace-attendance__message--${attendanceMessage.type}`}
+            role="status"
+            aria-live="polite"
+          >
             {attendanceMessage.text}
           </div>
         )}
       </div>
     );
   };
+
+  if (isEmployee) {
+    return (
+      <EmployeeWorkspaceLayout
+        user={user}
+        employee={employee}
+        attendance={renderAttendanceSection()}
+        onSignOut={handleLogout}
+      >
+        <Outlet
+          context={{
+            employee,
+            profileLoading,
+            profileError,
+            refetchProfile,
+          }}
+        />
+      </EmployeeWorkspaceLayout>
+    );
+  }
+
   return (
     <div className="flex h-screen bg-gray-100 overflow-hidden">
       <Sidebar
@@ -497,12 +543,6 @@ const Dashboard = () => {
         </header>
 
         {/* ─── MOBILE ATTENDANCE SECTION - Only for Employees ────────────────── */}
-        {isEmployee && (
-          <div className="lg:hidden px-4 py-2 bg-gray-50 border-b border-gray-200">
-            {renderAttendanceSection()}
-          </div>
-        )}
-
         {/* ─── MAIN CONTENT AREA ────────────────────────────────────────────── */}
         <main className="flex-1 overflow-auto p-4 sm:p-6 min-w-0">
           <Outlet />

@@ -663,11 +663,16 @@ const BreakNotification = () => {
       {/* ─── SOUND TOGGLE BUTTON ────────────────────────────────────────────── */}
       <button
         onClick={toggleSound}
-        className={`fixed bottom-4 right-4 z-40 p-3 rounded-full shadow-lg transition-colors ${soundEnabled
-          ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-          : 'bg-gray-600 hover:bg-gray-700 text-white'
+        className={authUser?.role === 'Employee'
+          ? 'employee-sound-control'
+          : `fixed bottom-4 right-4 z-40 p-3 rounded-full shadow-lg transition-colors ${soundEnabled
+            ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+            : 'bg-gray-600 hover:bg-gray-700 text-white'
           }`}
         title={soundEnabled ? 'Sound On' : 'Sound Off'}
+        data-tooltip={soundEnabled ? 'Sound On' : 'Sound Off'}
+        aria-label={soundEnabled ? 'Turn sound off' : 'Turn sound on'}
+        aria-pressed={soundEnabled}
       >
         {soundEnabled ? <Volume2 size={20} /> : <VolumeX size={20} />}
       </button>
