@@ -1,15 +1,16 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   CheckSquare,
   Calendar,
   MessageSquare,
   Loader2,
   AlertCircle,
-  Filter,
+  CircleCheck, Clock, RefreshCw,
   ClipboardList,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import API from "../services/api";
+import { Stats, Empty } from "../components/employee/Portal";
 import DailyProgressForm from "../components/DailyProgressForm";
 import IssueReportButton from "../components/IssueReportButton";
 
@@ -35,6 +36,7 @@ const formatDueDate = (date) => {
 
 const EmployeeTasks = () => {
   const { user } = useAuth();
+  const [joiningDate, setJoiningDate] = useState(null);
   const [tasks, setTasks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -62,7 +64,8 @@ const EmployeeTasks = () => {
   useEffect(() => {
     const load = async () => {
       try {
-        await API.get("/employees/me");
+        const { data } = await API.get("/employees/me");
+        setJoiningDate((data.data || data).joiningDate?.slice(0, 10));
       } catch {
         /* profile may still load tasks by email */
       }
@@ -131,63 +134,25 @@ const EmployeeTasks = () => {
     }).length,
   };
 
-  const WORKFLOW = ["To Do", "In Progress", "Review", "Completed"];
-
   return (
-    <div className="max-w-5xl mx-auto space-y-6">
-      <div className="flex flex-wrap gap-2 text-xs text-gray-500">
-        <span className="font-medium text-gray-700">Workflow:</span>
-        {WORKFLOW.map((s, i) => (
-          <span key={s} className="flex items-center gap-2">
-            {i > 0 && <span>→</span>}
-            <span className="px-2 py-0.5 bg-gray-100 rounded-md">{s}</span>
-          </span>
-        ))}
-      </div>
-
-      <div className="flex flex-wrap justify-between items-start gap-4">
-        <div>
-          <h1 className="text-3xl font-bold text-gray-900">My Tasks</h1>
-          <p className="text-gray-500 mt-1">
-            Drag the progress slider and pick a status for your assigned work. HR/Manager views updates on Task Management.
-          </p>
-          {user?.email && (
-            <p className="text-sm text-indigo-600 mt-1 font-medium">{user.email}</p>
-          )}
+    <div className="ep ep-stack ep-tasks">
+      <Stats items={[
+        [ClipboardList, "Assigned", stats.total],
+        [Clock, "Active", stats.active],
+        [CircleCheck, "Completed", stats.completed],
+        [AlertCircle, "Overdue", stats.overdue],
+      ]} />
+      <div className="ep-row">
+        <div className="ep-tools" aria-label="Task status" role="group">
+          {STATUS_FILTERS.map(status => (
+            <button key={status} type="button" aria-pressed={statusFilter === status}
+              className={statusFilter === status ? "ep-btn primary" : "ep-btn"}
+              onClick={() => setStatusFilter(status)}>{status}</button>
+          ))}
         </div>
-        <button
-          type="button"
-          onClick={fetchMyTasks}
-          disabled={loading}
-          className="text-sm px-4 py-2 border border-gray-300 rounded-xl hover:bg-gray-50 disabled:opacity-50"
-        >
-          Refresh
+        <button className="ep-btn" onClick={fetchMyTasks} disabled={loading}>
+          <RefreshCw size={16} />Refresh
         </button>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <StatCard label="Total" value={stats.total} className="bg-indigo-50 text-indigo-800" />
-        <StatCard label="Active" value={stats.active} className="bg-blue-50 text-blue-800" />
-        <StatCard label="Completed" value={stats.completed} className="bg-green-50 text-green-800" />
-        <StatCard label="Overdue" value={stats.overdue} className="bg-red-50 text-red-800" />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <Filter size={16} className="text-gray-400" />
-        {STATUS_FILTERS.map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setStatusFilter(s)}
-            className={`px-3 py-1.5 rounded-full text-sm font-medium transition ${
-              statusFilter === s
-                ? "bg-indigo-600 text-white"
-                : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-            }`}
-          >
-            {s}
-          </button>
-        ))}
       </div>
 
       {loading ? (
@@ -211,14 +176,8 @@ const EmployeeTasks = () => {
           </div>
         </div>
       ) : filtered.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm p-12 text-center">
-          <CheckSquare className="mx-auto mb-3 text-gray-300" size={48} />
-          <p className="text-gray-600 font-medium">No tasks found</p>
-          <p className="text-sm text-gray-400 mt-1">
-            {statusFilter === "All"
-              ? "No tasks yet. Ask HR/Manager to assign tasks using the same email as your login."
-              : `No tasks with status "${statusFilter}".`}
-          </p>
+        <div className="ep-panel">
+          <Empty icon={CheckSquare}>{statusFilter === "All" ? "No assigned tasks" : "No matching tasks"}</Empty>
         </div>
       ) : (
         <div className="space-y-8">
@@ -243,8 +202,8 @@ const EmployeeTasks = () => {
         </div>
       )}
 
-      <div className="mt-10 border-t border-gray-200 pt-6 space-y-6">
-        <DailyProgressForm />
+      <div className="ep-stack ep-reports">
+        <DailyProgressForm joiningDate={joiningDate} />
         <IssueReportButton />
       </div>
       
@@ -252,19 +211,12 @@ const EmployeeTasks = () => {
   );
 };
 
-const StatCard = ({ label, value, className }) => (
-  <div className={`rounded-xl p-4 ${className}`}>
-    <p className="text-sm opacity-80">{label}</p>
-    <p className="text-2xl font-bold">{value}</p>
-  </div>
-);
-
 const TaskSection = ({ title, items, onProgress, onStatus, onComment }) => (
   <section>
-    <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">
+    <h2 className="mb-3">
       {title} ({items.length})
     </h2>
-    <div className="space-y-4">
+    <div className="ep-task-grid">
       {items.map((task) => (
         <EmployeeTaskCard
           key={task._id}
@@ -283,22 +235,22 @@ const WORKFLOW_STATUSES = ["To Do", "In Progress", "Review", "Completed"];
 const EmployeeTaskCard = ({ task, onProgress, onStatus, onComment }) => {
   const [showComments, setShowComments] = useState(false);
   const [comment, setComment] = useState("");
-  const [progress, setProgress] = useState(task.progress ?? 0);
+  const [draft, setDraft] = useState(null);
+  const progress = draft ?? task.progress ?? 0;
   const [savingProgress, setSavingProgress] = useState(false);
-  const progressRef = useRef(progress);
 
-  useEffect(() => {
-    setProgress(task.progress ?? 0);
-    progressRef.current = task.progress ?? 0;
-  }, [task.progress, task._id]);
 
   const saveProgress = async (value) => {
-    if (value === progressRef.current) return;
+    if (savingProgress) return;
+    if (value === (task.progress ?? 0)) {
+      setDraft(null);
+      return;
+    }
     setSavingProgress(true);
     try {
       await onProgress(task._id, value);
-      progressRef.current = value;
     } finally {
+      setDraft(null);
       setSavingProgress(false);
     }
   };
@@ -309,7 +261,7 @@ const EmployeeTaskCard = ({ task, onProgress, onStatus, onComment }) => {
     new Date(task.dueDate) < new Date(new Date().toDateString());
 
   return (
-    <article className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5">
+    <article className="ep-panel">
       <div className="flex flex-wrap justify-between gap-2 mb-2">
         <h3 className="text-lg font-semibold text-gray-900">{task.title}</h3>
         <span
@@ -339,26 +291,22 @@ const EmployeeTaskCard = ({ task, onProgress, onStatus, onComment }) => {
       </div>
 
       <label className="block text-xs font-medium text-gray-700 mb-1">
-        Your work progress: {progress}%
+        Progress · {progress}%
         {savingProgress && <span className="text-indigo-500 ml-2">Saving…</span>}
       </label>
       <input
+        aria-label={`Progress for ${task.title}`}
         type="range"
         min={0}
         max={100}
         value={progress}
         disabled={savingProgress}
-        onChange={(e) => {
-          const v = Number(e.target.value);
-          setProgress(v);
-          progressRef.current = v;
-        }}
-        onMouseUp={() => saveProgress(progressRef.current)}
-        onTouchEnd={() => saveProgress(progressRef.current)}
-        className="w-full accent-indigo-600 mb-1"
+        onChange={event => setDraft(Number(event.target.value))}
+        onMouseUp={() => saveProgress(progress)}
+        onTouchEnd={() => saveProgress(progress)}
+        onKeyUp={() => saveProgress(progress)}
+        className="w-full mb-3"
       />
-      <p className="text-xs text-gray-400 mb-3">Move the slider when you complete part of this task.</p>
-
       <div className="flex flex-wrap gap-2 mb-3">
         {WORKFLOW_STATUSES.map((s) => (
           <button
@@ -412,7 +360,7 @@ const EmployeeTaskCard = ({ task, onProgress, onStatus, onComment }) => {
             <input
               value={comment}
               onChange={(e) => setComment(e.target.value)}
-              className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+              className="min-w-0 flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none"
               placeholder="Add a comment…"
             />
             <button

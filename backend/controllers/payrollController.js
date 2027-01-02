@@ -76,46 +76,9 @@ export const getPayrolls = async (req, res) => {
       filter.year = parseInt(year, 10);
     }
 
-    const loggedRole = req.user?.role;
-
-    // ---------------------------------------------------------
-    // Admin + HR → Can see all payroll records
-    // ---------------------------------------------------------
-    if (loggedRole === "Admin" || loggedRole === "HR") {
-      if (employeeId) {
-        filter.employee = employeeId;
-      }
-    }
-
-    // ---------------------------------------------------------
-    // Manager → Can see Manager + Employee payroll records
-    // ---------------------------------------------------------
-    else if (loggedRole === "Manager") {
-      const employees = await Employee.find({})
-        .select("_id role userId")
-        .populate("userId", "role");
-
-      const allowedEmployeeIds = employees
-        .filter((employee) => {
-          // Signup role from User collection gets first priority
-          const effectiveRole =
-            employee?.userId?.role ||
-            employee?.role ||
-            "";
-
-          return ["Manager", "Employee"].includes(effectiveRole);
-        })
-        .map((employee) => employee._id);
-
-      filter.employee = {
-        $in: allowedEmployeeIds
-      };
-    }
-
-    // ---------------------------------------------------------
-    // Employee → Can only see own payroll
-    // ---------------------------------------------------------
-    else {
+    if (isPrivileged(req)) {
+      if (employeeId) filter.employee = employeeId;
+    } else {
       const ownId = await getOwnEmployeeId(req);
 
       if (!ownId) {
@@ -180,37 +143,14 @@ export const getPayrollById = async (req, res) => {
       });
     }
 
-    const loggedRole = req.user?.role;
-
-    // Admin + HR can view any payroll
-    if (loggedRole === "Admin" || loggedRole === "HR") {
+    if (isPrivileged(req)) {
       return res.status(200).json({
         success: true,
         data: payroll
       });
     }
 
-    // Manager can view Manager + Employee payrolls
-    if (loggedRole === "Manager") {
-      const payrollEmployeeRole =
-        payroll?.employee?.userId?.role ||
-        payroll?.employee?.role ||
-        "";
-
-      if (!["Manager", "Employee"].includes(payrollEmployeeRole)) {
-        return res.status(403).json({
-          success: false,
-          message: "Not authorized to view this payroll record"
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: payroll
-      });
-    }
-
-    // Employee can only view own payroll
+    // Other roles can only view their own payroll
     const ownId = await getOwnEmployeeId(req);
     const ownerId = payroll.employee?._id || payroll.employee;
 

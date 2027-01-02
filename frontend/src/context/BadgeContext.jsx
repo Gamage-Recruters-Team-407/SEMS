@@ -35,7 +35,7 @@ export const BadgeProvider = ({ children }) => {
 
     try {
       const requests = [
-        API.get("/notifications/unread-count").catch(() => ({
+        API.get("/notifications/unread-count", { params: { _refresh: Date.now() } }).catch(() => ({
           data: { data: { unreadCount: 0 } },
         })),
         API.get("/tasks/active-count").catch(() => ({

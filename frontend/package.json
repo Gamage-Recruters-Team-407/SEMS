@@ -10,8 +10,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^6.0.2",
+    "@fontsource-variable/plus-jakarta-sans": "^6.0.2",
     "@supabase/supabase-js": "^2.119.2",
-    "axios": "^1.17.0",
+    "axios": "^1.22.0",
     "chart.js": "^4.5.1",
     "date-fns": "^4.1.0",
     "framer-motion": "^12.40.0",
@@ -20,7 +22,7 @@
     "react-chartjs-2": "^5.3.1",
     "react-dom": "^19.2.6",
     "react-hot-toast": "^2.6.1",
-    "react-router-dom": "^7.15.1",
+    "react-router-dom": "^7.18.8",
     "styled-jsx": "^5.1.7"
   },
   "devDependencies": {

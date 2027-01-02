@@ -1,6 +1,6 @@
 import { useState, useMemo } from "react";
 import {
-  Filter, X, ChevronDown, ChevronUp, DollarSign, Calendar,
+  Filter, X, ChevronDown, ChevronUp, Wallet, Calendar,
   Building2, Briefcase, CheckSquare, Square, RotateCcw,
 } from "lucide-react";
 
@@ -30,7 +30,6 @@ const EMPTY_FILTERS = {
 const CheckboxGroup = ({ label, icon: Icon, options, selected, onChange }) => {
   const [open, setOpen] = useState(false);
   const allSelected = selected.length === options.length;
-  const someSelected = selected.length > 0 && !allSelected;
 
   const toggleAll = () => {
     onChange(allSelected ? [] : [...options]);
@@ -48,7 +47,7 @@ const CheckboxGroup = ({ label, icon: Icon, options, selected, onChange }) => {
     <div className="space-y-2">
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        aria-expanded={open} onClick={() => setOpen(!open)}
         className="flex items-center gap-2 w-full text-left text-sm font-semibold text-gray-700 hover:text-indigo-600 transition"
       >
         {Icon && <Icon size={14} className="text-gray-400" />}
@@ -115,7 +114,7 @@ const FilterChip = ({ label, onRemove }) => (
  *   onChange   : (newFilters) => void
  *   onClear    : () => void
  */
-const AdvancedFilters = ({ filters, onChange, onClear }) => {
+const AdvancedFilters = ({ filters, onChange, onClear, search, onRemoveSearch }) => {
   const [expanded, setExpanded] = useState(false);
 
   const update = (key, value) => {
@@ -134,34 +133,35 @@ const AdvancedFilters = ({ filters, onChange, onClear }) => {
   }, [filters]);
 
   // Build chip list
-  const chips = useMemo(() => {
-    const arr = [];
+  const buildChips = () => {
+    const arr = search ? [{key: "search", label: `Search: ${search}`, remove: onRemoveSearch}] : [];
     filters.departments.forEach((d) =>
       arr.push({ key: `dept-${d}`, label: d, remove: () => update("departments", filters.departments.filter((x) => x !== d)) })
     );
     filters.designations.forEach((d) =>
       arr.push({ key: `desig-${d}`, label: d, remove: () => update("designations", filters.designations.filter((x) => x !== d)) })
     );
-    if (filters.salaryMin) arr.push({ key: "salMin", label: `Salary ≥ $${Number(filters.salaryMin).toLocaleString()}`, remove: () => update("salaryMin", "") });
-    if (filters.salaryMax) arr.push({ key: "salMax", label: `Salary ≤ $${Number(filters.salaryMax).toLocaleString()}`, remove: () => update("salaryMax", "") });
+    if (filters.salaryMin) arr.push({ key: "salMin", label: `Salary ≥ Rs. ${Number(filters.salaryMin).toLocaleString()}`, remove: () => update("salaryMin", "") });
+    if (filters.salaryMax) arr.push({ key: "salMax", label: `Salary ≤ Rs. ${Number(filters.salaryMax).toLocaleString()}`, remove: () => update("salaryMax", "") });
     if (filters.joiningFrom) arr.push({ key: "jFrom", label: `From ${filters.joiningFrom}`, remove: () => update("joiningFrom", "") });
     if (filters.joiningTo) arr.push({ key: "jTo", label: `To ${filters.joiningTo}`, remove: () => update("joiningTo", "") });
     if (filters.status) arr.push({ key: "status", label: filters.status, remove: () => update("status", "") });
     return arr;
-  }, [filters]);
+  };
+  const chips = buildChips();
 
   return (
-    <div className="bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden transition-all duration-300">
+    <>
       {/* Toggle bar */}
       <button
         type="button"
-        onClick={() => setExpanded(!expanded)}
-        className="flex items-center gap-2.5 w-full px-5 py-3.5 text-left hover:bg-gray-50/60 transition"
+        aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+        className="wf-filters" aria-label="Advanced filters"
       >
         <div className="w-8 h-8 rounded-lg bg-indigo-100 flex items-center justify-center flex-shrink-0">
           <Filter size={15} className="text-indigo-600" />
         </div>
-        <span className="text-sm font-semibold text-gray-800">Advanced Filters</span>
+        <span className="text-sm font-semibold text-gray-800">Filters</span>
         {activeCount > 0 && (
           <span className="px-2 py-0.5 text-[10px] font-bold bg-indigo-600 text-white rounded-full">
             {activeCount}
@@ -174,7 +174,7 @@ const AdvancedFilters = ({ filters, onChange, onClear }) => {
 
       {/* Filter chips */}
       {chips.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 px-5 pb-3">
+        <div className="wf-chips flex flex-wrap gap-1.5">
           {chips.map((chip) => (
             <FilterChip key={chip.key} label={chip.label} onRemove={chip.remove} />
           ))}
@@ -189,8 +189,8 @@ const AdvancedFilters = ({ filters, onChange, onClear }) => {
 
       {/* Expandable panel */}
       <div
-        className="overflow-hidden transition-all duration-300 ease-in-out"
-        style={{ maxHeight: expanded ? "600px" : "0px", opacity: expanded ? 1 : 0 }}
+        className="wf-options" hidden={!expanded}
+        inert={!expanded}
       >
         <div className="px-5 pb-5 pt-2 border-t border-gray-100">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
@@ -216,30 +216,30 @@ const AdvancedFilters = ({ filters, onChange, onClear }) => {
             {/* Salary range */}
             <div className="space-y-2">
               <p className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-                <DollarSign size={14} className="text-gray-400" /> Salary Range
+                <Wallet size={14} className="text-gray-400" /> Salary Range (LKR)
               </p>
               <div className="flex items-center gap-2">
                 <div className="relative flex-1">
-                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">$</span>
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">Rs.</span>
                   <input
                     type="number"
                     min="0"
-                    placeholder="Min"
+                    aria-label="Minimum salary" placeholder="Min"
                     value={filters.salaryMin}
                     onChange={(e) => update("salaryMin", e.target.value)}
-                    className="w-full pl-6 pr-2 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none"
+                    className="w-full pl-9 pr-2 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none"
                   />
                 </div>
                 <span className="text-xs text-gray-400">—</span>
                 <div className="relative flex-1">
-                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">$</span>
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-gray-400">Rs.</span>
                   <input
                     type="number"
                     min="0"
-                    placeholder="Max"
+                    aria-label="Maximum salary" placeholder="Max"
                     value={filters.salaryMax}
                     onChange={(e) => update("salaryMax", e.target.value)}
-                    className="w-full pl-6 pr-2 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none"
+                    className="w-full pl-9 pr-2 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none"
                   />
                 </div>
               </div>
@@ -253,14 +253,14 @@ const AdvancedFilters = ({ filters, onChange, onClear }) => {
               <div className="flex items-center gap-2">
                 <input
                   type="date"
-                  value={filters.joiningFrom}
+                  aria-label="Joined from" value={filters.joiningFrom}
                   onChange={(e) => update("joiningFrom", e.target.value)}
                   className="flex-1 min-w-0 px-2.5 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none"
                 />
                 <span className="text-xs text-gray-400">—</span>
                 <input
                   type="date"
-                  value={filters.joiningTo}
+                  aria-label="Joined through" value={filters.joiningTo}
                   onChange={(e) => update("joiningTo", e.target.value)}
                   className="flex-1 min-w-0 px-2.5 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none"
                 />
@@ -273,7 +273,7 @@ const AdvancedFilters = ({ filters, onChange, onClear }) => {
                 Status
               </p>
               <select
-                value={filters.status}
+                aria-label="Employment status" value={filters.status}
                 onChange={(e) => update("status", e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none appearance-none"
               >
@@ -287,7 +287,7 @@ const AdvancedFilters = ({ filters, onChange, onClear }) => {
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 };
 

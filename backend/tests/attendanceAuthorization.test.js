@@ -6,10 +6,12 @@ import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { MongoMemoryServer } from "mongodb-memory-server";
+import { connectToIsolatedMongo } from "./helpers/isolatedMongo.js";
 
 process.env.NODE_ENV = "test";
 process.env.APP_TIMEZONE = "Asia/Colombo";
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
+process.env.EMAIL_ENABLED = "false";
 
 const [{ registerRoutes }, UserModule, EmployeeModule, AttendanceModule] = await Promise.all([
   import("../routes/registerRoutes.js"),
@@ -17,6 +19,7 @@ const [{ registerRoutes }, UserModule, EmployeeModule, AttendanceModule] = await
   import("../models/Employee.js"),
   import("../models/Attendance.js"),
 ]);
+const { runScheduledAttendanceCheckout } = await import("../services/attendanceLifecycleService.js");
 const User = UserModule.default;
 const Employee = EmployeeModule.default;
 const Attendance = AttendanceModule.default;
@@ -61,7 +64,7 @@ const createAccount = async (role, department) => {
   return {
     user,
     employee,
-    token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "1h" }),
+    token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "10d" }),
   };
 };
 
@@ -86,7 +89,7 @@ const getZonedToday = () =>
 
 before(async () => {
   mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  await connectToIsolatedMongo(mongo);
 
   const app = express();
   app.use(express.json());
@@ -132,6 +135,8 @@ test("check-in/out use authenticated identity and server time, not body IDs or m
   assert.equal(checkedIn.date, "2024-06-11");
   assert.equal(checkedIn.checkInTime, "08:30");
   assert.equal(checkedIn.location, "Office");
+  const todayResponse = await request("/api/attendance/today", { token: owner.token });
+  assert.equal((await todayResponse.json()).serverTime, "2024-06-11T03:00:00.000Z");
 
   setFixedDate(t, "2024-06-11T03:05:00.000Z");
   const checkOutResponse = await request("/api/attendance/check-out", {
@@ -143,18 +148,22 @@ test("check-in/out use authenticated identity and server time, not body IDs or m
   const checkedOut = (await checkOutResponse.json()).data;
   assert.equal(checkedOut.date, "2024-06-11");
   assert.equal(checkedOut.checkOutTime, "08:35");
+  assert.equal(checkedOut.status, "Half-Day");
+  assert.equal(checkedOut.arrivalStatus, "Present");
   assert.equal(String((await Attendance.findById(otherRecord._id)).employee), String(other.employee._id));
 
   const historyResponse = await request("/api/attendance/my-history", { token: owner.token });
-  const history = (await historyResponse.json()).data;
-  assert.equal(history.length, 1);
-  assert.equal(String(history[0].employee._id), String(owner.employee._id));
+  assert.equal(historyResponse.status, 403);
+  assert.equal(
+    await Attendance.countDocuments({ employee: owner.employee._id, date: "2024-06-11" }),
+    1
+  );
 });
 
 test("existing 9:30 AM late-arrival threshold is unchanged", async (t) => {
+  fixedDate(t, "2024-06-11T04:00:00.000Z");
   const admin = await createAccount("Admin", "Leadership");
   const onTime = await createAccount("Employee", "Operations");
-  fixedDate(t, "2024-06-11T04:00:00.000Z");
   const onTimeResponse = await request("/api/attendance/check-in", {
     token: onTime.token,
     method: "POST",
@@ -171,6 +180,15 @@ test("existing 9:30 AM late-arrival threshold is unchanged", async (t) => {
   });
   assert.equal((await lateResponse.json()).data.status, "Late");
 
+  const oneSecondLate = await createAccount("Employee", "Operations");
+  setFixedDate(t, "2024-06-11T04:00:01.000Z");
+  const secondLateResponse = await request("/api/attendance/check-in", {
+    token: oneSecondLate.token,
+    method: "POST",
+    body: {},
+  });
+  assert.equal((await secondLateResponse.json()).data.status, "Late");
+
   const summaryResponse = await request("/api/attendance/admin/summary?date=2024-06-11", {
     token: admin.token,
   });
@@ -179,6 +197,174 @@ test("existing 9:30 AM late-arrival threshold is unchanged", async (t) => {
     summary.find((record) => record.employeeMongoId === String(late.employee._id)).status,
     "Late"
   );
+});
+
+test("check-in boundaries use exact seconds and reject the 5:30 PM cutoff", async (t) => {
+  fixedDate(t, "2024-06-11T02:59:59.000Z");
+  const early = await createAccount("Employee", "Operations");
+  const beforeWindow = await request("/api/attendance/check-in", {
+    token: early.token,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(beforeWindow.status, 403);
+  assert.equal((await beforeWindow.json()).code, "CHECK_IN_TOO_EARLY");
+
+  setFixedDate(t, "2024-06-11T03:00:00.000Z");
+  const startWindow = await request("/api/attendance/check-in", {
+    token: early.token,
+    method: "POST",
+    body: {},
+  });
+  const startBody = await startWindow.json();
+  assert.equal(startWindow.status, 200, JSON.stringify(startBody));
+  assert.equal(startBody.data.status, "Present");
+
+  setFixedDate(t, "2024-06-11T11:59:59.000Z");
+  const lastMinute = await createAccount("Employee", "Operations");
+  const lastEligibleSecond = await request("/api/attendance/check-in", {
+    token: lastMinute.token,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(lastEligibleSecond.status, 200);
+  assert.equal((await lastEligibleSecond.json()).data.status, "Late");
+
+  const atCutoff = await createAccount("Employee", "Operations");
+  setFixedDate(t, "2024-06-11T12:00:00.000Z");
+  const cutoffResponse = await request("/api/attendance/check-in", {
+    token: atCutoff.token,
+    method: "POST",
+    body: {},
+  });
+  assert.equal(cutoffResponse.status, 403);
+  assert.equal((await cutoffResponse.json()).code, "EMPLOYEE_WORKING_HOURS_ENDED");
+  assert.equal(await Attendance.countDocuments({ employee: atCutoff.employee._id }), 0);
+});
+
+test("check-in is race-safe across simultaneous requests and keeps a single record", async (t) => {
+  fixedDate(t, "2024-06-11T03:00:00.000Z");
+  const owner = await createAccount("Employee", "Engineering");
+  const requests = await Promise.all(
+    Array.from({ length: 6 }, () =>
+      request("/api/attendance/check-in", {
+        token: owner.token,
+        method: "POST",
+        body: {},
+      })
+    )
+  );
+  assert.ok(requests.every((response) => response.status === 200));
+  assert.equal(
+    await Attendance.countDocuments({ employee: owner.employee._id, date: "2024-06-11" }),
+    1
+  );
+});
+
+test("protected employee sessions stop at cutoff and administrator sessions remain available", async (t) => {
+  fixedDate(t, "2024-06-11T12:00:00.000Z");
+  const employee = await createAccount("Employee", "Engineering");
+  const admin = await createAccount("Admin", "Leadership");
+  const employeeResponse = await request("/api/auth/me", { token: employee.token });
+  assert.equal(employeeResponse.status, 403);
+  assert.equal((await employeeResponse.json()).code, "EMPLOYEE_WORKING_HOURS_ENDED");
+  assert.equal((await request("/api/auth/me", { token: admin.token })).status, 200);
+  assert.equal(await Attendance.countDocuments({ employee: employee.employee._id }), 0);
+
+  setFixedDate(t, "2024-06-12T02:30:00.000Z");
+  const previousSession = await request("/api/auth/me", { token: employee.token });
+  assert.equal(previousSession.status, 403);
+  assert.equal((await previousSession.json()).code, "EMPLOYEE_SESSION_EXPIRED");
+  const nextDayToken = jwt.sign(
+    { id: employee.user._id },
+    process.env.JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+  const nextDayRequest = await request("/api/auth/me", { token: nextDayToken });
+  assert.equal(nextDayRequest.status, 200);
+});
+
+test("scheduled checkout is idempotent, recovers overdue sessions, and excludes non-employees", async () => {
+  const employee = await createAccount("Employee", "Engineering");
+  const admin = await createAccount("Admin", "Leadership");
+  const noCheckIn = await createAccount("Employee", "Finance");
+  const record = await createAttendance(employee.employee, "2024-06-11", {
+    checkInTime: "08:30",
+    checkInAt: new Date("2024-06-11T03:00:00.000Z"),
+    status: "Late",
+    arrivalStatus: "Late",
+    onlineStatus: "Lunch",
+    breakType: "lunch",
+    breakStartTime: new Date("2024-06-11T06:00:00.000Z"),
+  });
+  const adminRecord = await createAttendance(admin.employee, "2024-06-11", {
+    checkInTime: "08:30",
+    status: "Present",
+  });
+
+  const firstRun = await runScheduledAttendanceCheckout(new Date("2024-06-11T12:00:00.000Z"));
+  assert.ok(firstRun.processed >= 1);
+  const closed = await Attendance.findById(record._id);
+  assert.equal(closed.checkOutTime, "17:30");
+  assert.equal(closed.checkOutAt.toISOString(), "2024-06-11T12:00:00.000Z");
+  assert.equal(closed.status, "Late");
+  assert.equal(closed.arrivalStatus, "Late");
+  assert.equal(closed.checkoutType, "Scheduled");
+  assert.equal(closed.workingHours, 9);
+  assert.equal(closed.breakHistory.length, 1);
+  assert.equal(closed.breakHistory[0].endedAt.toISOString(), "2024-06-11T12:00:00.000Z");
+  assert.equal((await Attendance.findById(adminRecord._id)).checkOutTime, null);
+  assert.equal(
+    await Attendance.countDocuments({ employee: noCheckIn.employee._id }),
+    0
+  );
+
+  const repeatedRun = await runScheduledAttendanceCheckout(new Date("2024-06-11T12:05:00.000Z"));
+  assert.equal(repeatedRun.processed, 0);
+  assert.equal((await Attendance.findById(record._id)).breakHistory.length, 1);
+
+  const overdue = await createAccount("Employee", "Support");
+  const overdueRecord = await createAttendance(overdue.employee, "2024-06-11", {
+    checkInTime: "09:00",
+    status: "Present",
+  });
+  const recovery = await runScheduledAttendanceCheckout(new Date("2024-06-12T02:30:00.000Z"));
+  assert.equal(recovery.processed, 1);
+  const recovered = await Attendance.findById(overdueRecord._id);
+  assert.equal(recovered.checkOutAt.toISOString(), "2024-06-11T12:00:00.000Z");
+  assert.equal(recovered.checkoutType, "Scheduled");
+});
+
+test("missing attendance stays Not Marked until the attendance period ends", async (t) => {
+  fixedDate(t, "2024-06-11T02:45:00.000Z");
+  const admin = await createAccount("Admin", "Leadership");
+  const employee = await createAccount("Employee", "Operations");
+  const date = getZonedToday();
+  const beforeEnd = await request(`/api/attendance/admin/summary?date=${date}`, {
+    token: admin.token,
+  });
+  const beforeRows = (await beforeEnd.json()).data;
+  assert.equal(
+    beforeRows.find((row) => row.employeeMongoId === String(employee.employee._id)).status,
+    "Not Marked"
+  );
+  assert.equal(await Attendance.countDocuments({ employee: employee.employee._id }), 0);
+
+  setFixedDate(t, "2024-06-11T12:00:00.000Z");
+  const adminToken = jwt.sign(
+    { id: admin.user._id },
+    process.env.JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+  const afterEnd = await request(`/api/attendance/admin/summary?date=${date}`, {
+    token: adminToken,
+  });
+  const afterRows = (await afterEnd.json()).data;
+  assert.equal(
+    afterRows.find((row) => row.employeeMongoId === String(employee.employee._id)).status,
+    "Absent"
+  );
+  assert.equal(await Attendance.countDocuments({ employee: employee.employee._id }), 0);
 });
 
 test("break status updates remain self-scoped and preserve break history", async (t) => {
@@ -214,8 +400,14 @@ test("break status updates remain self-scoped and preserve break history", async
 
   const statusResponse = await request("/api/attendance/break/status", { token: owner.token });
   assert.equal((await statusResponse.json()).data.isOnBreak, true);
+  const initialRemaining = await request("/api/attendance/break/remaining", { token: owner.token });
+  assert.equal(initialRemaining.status, 200);
+  assert.equal((await initialRemaining.json()).data.remainingSeconds, 900);
 
   setFixedDate(t, "2024-06-11T04:50:00.000Z");
+  const laterRemaining = await request("/api/attendance/break/remaining", { token: owner.token });
+  assert.equal(laterRemaining.status, 200);
+  assert.equal((await laterRemaining.json()).data.remainingSeconds, 300);
   const endResponse = await request("/api/attendance/break/end", {
     token: owner.token,
     method: "POST",
@@ -232,7 +424,100 @@ test("break status updates remain self-scoped and preserve break history", async
   );
 });
 
-test("summary and weekly report scopes match each role and department", async () => {
+test("break start requires an active check-in and duplicate concurrent starts do not persist twice", async (t) => {
+  fixedDate(t, "2024-06-11T04:45:00.000Z");
+  const notCheckedIn = await createAccount("Employee", "Operations");
+  const beforeCheckInStatus = await request("/api/attendance/break/status", {
+    token: notCheckedIn.token,
+  });
+  const beforeCheckInData = (await beforeCheckInStatus.json()).data;
+  assert.equal(beforeCheckInData.attendanceActive, false);
+  assert.deepEqual(beforeCheckInData.availableBreaks, []);
+  const rejected = await request("/api/attendance/break/start", {
+    token: notCheckedIn.token,
+    method: "POST",
+    body: { breakType: "breakfast" },
+  });
+  assert.equal(rejected.status, 409);
+  assert.equal(
+    await Attendance.countDocuments({ employee: notCheckedIn.employee._id }),
+    0
+  );
+
+  const checkedIn = await createAccount("Employee", "Operations");
+  await createAttendance(checkedIn.employee, "2024-06-11", {
+    checkInTime: "08:30",
+    checkInAt: new Date("2024-06-11T03:00:00.000Z"),
+    status: "Present",
+  });
+  const responses = await Promise.all(
+    Array.from({ length: 2 }, () =>
+      request("/api/attendance/break/start", {
+        token: checkedIn.token,
+        method: "POST",
+        body: { breakType: "breakfast" },
+      })
+    )
+  );
+  assert.equal(responses.filter((response) => response.status === 200).length, 1);
+  assert.equal(
+    await Attendance.countDocuments({
+      employee: checkedIn.employee._id,
+      date: "2024-06-11",
+      takenBreaks: "breakfast",
+    }),
+    1
+  );
+});
+
+test("manual early checkout preserves late arrival, closes one break, and locks all sessions for the day", async (t) => {
+  fixedDate(t, "2024-06-11T05:30:00.000Z");
+  const employee = await createAccount("Employee", "Operations");
+  const attendance = await createAttendance(employee.employee, "2024-06-11", {
+    checkInTime: "09:45",
+    checkInAt: new Date("2024-06-11T04:15:00.000Z"),
+    status: "Late",
+    arrivalStatus: "Late",
+    breakType: "breakfast",
+    breakStartTime: new Date("2024-06-11T04:40:00.000Z"),
+    onlineStatus: "Breakfast",
+  });
+
+  const responses = await Promise.all(
+    Array.from({ length: 2 }, () =>
+      request("/api/attendance/check-out", {
+        token: employee.token,
+        method: "POST",
+        body: {},
+      })
+    )
+  );
+  assert.equal(responses.filter((response) => response.status === 200).length, 1);
+  const closed = await Attendance.findById(attendance._id);
+  assert.equal(closed.status, "Half-Day");
+  assert.equal(closed.arrivalStatus, "Late");
+  assert.equal(closed.checkoutType, "Manual-Early");
+  assert.equal(closed.checkOutTime, "11:00");
+  assert.equal(closed.breakHistory.length, 1);
+  assert.equal(closed.breakHistory[0].endedAt.toISOString(), "2024-06-11T05:30:00.000Z");
+
+  const sameDaySession = await request("/api/auth/me", { token: employee.token });
+  assert.equal(sameDaySession.status, 403);
+  assert.equal((await sameDaySession.json()).code, "EARLY_CHECKOUT_RESTRICTION");
+  setFixedDate(t, "2024-06-12T02:30:00.000Z");
+  const previousSession = await request("/api/auth/me", { token: employee.token });
+  assert.equal(previousSession.status, 403);
+  assert.equal((await previousSession.json()).code, "EMPLOYEE_SESSION_EXPIRED");
+  const nextDayToken = jwt.sign(
+    { id: employee.user._id },
+    process.env.JWT_SECRET,
+    { expiresIn: "1h" }
+  );
+  assert.equal((await request("/api/auth/me", { token: nextDayToken })).status, 200);
+});
+
+test("summary and weekly report scopes match each role and department", async (t) => {
+  fixedDate(t, "2024-06-11T04:40:00.000Z");
   const admin = await createAccount("Admin", "Leadership");
   const hr = await createAccount("HR", "People");
   const manager = await createAccount("Manager", "Audit Engineering");
@@ -340,7 +625,8 @@ test("only Admin and HR may make allowlisted attendance corrections", async () =
   assert.equal(updated.status, "Late");
 });
 
-test("dashboard attendance statistics and activity are scoped by role", async () => {
+test("dashboard attendance statistics and activity are scoped by role", async (t) => {
+  fixedDate(t, "2024-06-11T04:40:00.000Z");
   const admin = await createAccount("Admin", "Leadership");
   const manager = await createAccount("Manager", "Field Operations");
   const teammate = await createAccount("Employee", "field operations");
@@ -371,4 +657,21 @@ test("dashboard attendance statistics and activity are scoped by role", async ()
 
   const adminStats = await request("/api/dashboard/stats", { token: admin.token });
   assert.ok((await adminStats.json()).data.totalEmployees >= 4);
+});
+
+test("scheduled checkout endpoint requires its dedicated cron secret", async () => {
+  const previousSecret = process.env.CRON_SECRET;
+  process.env.CRON_SECRET = randomBytes(32).toString("hex");
+
+  const unauthorized = await request("/api/internal/attendance/auto-checkout");
+  assert.equal(unauthorized.status, 401);
+
+  const authorized = await request("/api/internal/attendance/auto-checkout", {
+    headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+  });
+  assert.equal(authorized.status, 200);
+  assert.equal((await authorized.json()).success, true);
+
+  if (previousSecret === undefined) delete process.env.CRON_SECRET;
+  else process.env.CRON_SECRET = previousSecret;
 });

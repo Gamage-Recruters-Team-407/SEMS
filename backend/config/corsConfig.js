@@ -14,9 +14,14 @@ export const corsOptions = {
     }
 
     const isExplicitlyAllowed =
-      allowedOrigins.includes(origin) ||
-      origin === process.env.FRONTEND_URL ||
-      (origin && origin.endsWith(".vercel.app"));
+  allowedOrigins.includes(origin) ||
+  origin === process.env.FRONTEND_URL ||
+  (!isProduction &&
+    [
+      "http://localhost:5184",
+      "http://127.0.0.1:5184",
+    ].includes(origin)) ||
+  (origin && origin.endsWith(".vercel.app"));
 
     let isLocalDevOrigin = false;
     if (origin) {

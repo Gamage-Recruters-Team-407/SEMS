@@ -78,6 +78,12 @@ const userSchema = new mongoose.Schema(
     lastLogin: {
       type: Date,
     },
+
+    earlyCheckoutRestrictedDate: {
+      type: String,
+      default: null,
+      index: true,
+    },
   },
   {
     timestamps: true,

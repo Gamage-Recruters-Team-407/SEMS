@@ -1,11 +1,11 @@
 import { useRef } from 'react';
 import { X, Printer } from 'lucide-react';
 
-const fmt = (val) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(val || 0);
+import { formatPayrollAmount as fmt } from '../../utils/formatPayrollAmount';
 
-const monthLabel = (monthStr) => {
+const monthLabel = (monthStr, periodYear) => {
   if (!monthStr) return '';
+  if (!monthStr.includes('-')) return [monthStr, periodYear].filter(Boolean).join(' ');
   const [year, month] = monthStr.split('-');
   const date = new Date(Number(year), Number(month) - 1);
   return date.toLocaleString('default', { month: 'long', year: 'numeric' });
@@ -20,17 +20,18 @@ const Payslip = ({ payroll, onClose }) => {
   const fullName = `${emp.firstName || ''} ${emp.lastName || ''}`.trim();
 
   const handlePrint = () => {
-    const content = printRef.current.innerHTML;
+    const content = printRef.current.cloneNode(true);
     const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
     printWindow.document.write(`
       <html>
         <head>
-          <title>Payslip - ${fullName} - ${monthLabel(payroll.month)}</title>
+          <title>Payslip</title>
           <style>
             * { margin: 0; padding: 0; box-sizing: border-box; }
-            body { font-family: 'Segoe UI', Arial, sans-serif; color: #1f2937; background: #fff; }
+            body { font-family: Inter, 'Segoe UI', Arial, sans-serif; color: #1f2937; background: #fff; }
             .payslip { max-width: 700px; margin: 0 auto; padding: 40px; }
-            .header { background: #4f46e5; color: #fff; padding: 28px 32px; border-radius: 12px 12px 0 0; display: flex; justify-content: space-between; align-items: flex-start; }
+            .header { background: #1465ce; color: #fff; padding: 28px 32px; border-radius: 12px 12px 0 0; display: flex; justify-content: space-between; align-items: flex-start; }
             .company-name { font-size: 22px; font-weight: 700; letter-spacing: 1px; }
             .payslip-title { font-size: 13px; opacity: 0.85; margin-top: 4px; }
             .month-badge { background: rgba(255,255,255,0.2); border-radius: 8px; padding: 6px 14px; font-size: 14px; font-weight: 600; }
@@ -50,7 +51,7 @@ const Payslip = ({ payroll, onClose }) => {
             .line-label { color: #4b5563; }
             .line-value { font-weight: 600; color: #111827; }
             .subtotal { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 8px; border-top: 2px solid #e5e7eb; font-size: 14px; font-weight: 700; }
-            .net-salary-box { background: #4f46e5; color: #fff; border-radius: 10px; padding: 20px 24px; display: flex; justify-content: space-between; align-items: center; margin-top: 20px; }
+            .net-salary-box { background: #1465ce; color: #fff; border-radius: 10px; padding: 20px 24px; display: flex; justify-content: space-between; align-items: center; margin-top: 20px; }
             .net-label { font-size: 15px; font-weight: 600; opacity: 0.9; }
             .net-amount { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
             .status-badge { display: inline-block; background: rgba(255,255,255,0.2); border-radius: 6px; padding: 4px 12px; font-size: 12px; margin-top: 6px; }
@@ -58,11 +59,13 @@ const Payslip = ({ payroll, onClose }) => {
           </style>
         </head>
         <body>
-          <div class="payslip">${content}</div>
+          <div class="payslip"></div>
         </body>
       </html>
     `);
     printWindow.document.close();
+    printWindow.document.title = `Payslip - ${fullName} - ${monthLabel(payroll.month, payroll.year)}`;
+    printWindow.document.querySelector('.payslip').append(content);
     printWindow.focus();
     setTimeout(() => { printWindow.print(); printWindow.close(); }, 300);
   };
@@ -84,7 +87,7 @@ const Payslip = ({ payroll, onClose }) => {
               <Printer size={16} /> Print / Download
             </button>
             <button
-              onClick={onClose}
+              aria-label="Close payslip" onClick={onClose}
               className="p-2 hover:bg-gray-100 rounded-xl transition text-gray-500"
             >
               <X size={20} />
@@ -95,21 +98,21 @@ const Payslip = ({ payroll, onClose }) => {
         {/* Printable payslip body */}
         <div className="p-6" ref={printRef}>
           {/* Header */}
-          <div className="bg-indigo-600 text-white px-8 py-6 rounded-t-xl flex justify-between items-start">
+          <div className="bg-indigo-600 text-white px-5 py-5 rounded-t-xl flex-wrap gap-3 flex justify-between items-start">
             <div>
               <div className="text-xl font-bold tracking-wide">SEMS</div>
               <div className="text-sm opacity-80 mt-1">Smart Employee Management System</div>
               <div className="text-xs opacity-70 mt-1">SALARY SLIP</div>
             </div>
-            <div className="bg-white bg-opacity-20 rounded-lg px-4 py-2 text-right">
-              <div className="text-sm font-semibold">{monthLabel(payroll.month)}</div>
+            <div className="bg-white/15 rounded-lg px-4 py-2 text-right">
+              <div className="text-sm font-semibold">{monthLabel(payroll.month, payroll.year)}</div>
               <div className="text-xs opacity-80 mt-1">Pay Period</div>
             </div>
           </div>
 
           {/* Employee info */}
           <div className="border border-t-0 border-gray-200 px-8 py-5 rounded-b-xl">
-            <div className="grid grid-cols-2 gap-x-8 gap-y-3 bg-gray-50 rounded-xl p-5 mb-6">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 bg-gray-50 rounded-xl p-5 mb-6">
               <div>
                 <div className="text-xs text-gray-500 uppercase tracking-wide">Employee Name</div>
                 <div className="text-sm font-semibold text-gray-800 mt-0.5">{fullName || '—'}</div>
@@ -128,7 +131,7 @@ const Payslip = ({ payroll, onClose }) => {
               </div>
               <div>
                 <div className="text-xs text-gray-500 uppercase tracking-wide">Pay Month</div>
-                <div className="text-sm font-semibold text-gray-800 mt-0.5">{monthLabel(payroll.month)}</div>
+                <div className="text-sm font-semibold text-gray-800 mt-0.5">{monthLabel(payroll.month, payroll.year)}</div>
               </div>
               <div>
                 <div className="text-xs text-gray-500 uppercase tracking-wide">Status</div>
@@ -149,7 +152,7 @@ const Payslip = ({ payroll, onClose }) => {
             <hr className="border-gray-200 mb-5" />
 
             {/* Salary breakdown */}
-            <div className="grid grid-cols-2 gap-4 mb-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
               {/* Earnings */}
               <div className="bg-emerald-50 border-l-4 border-emerald-500 rounded-xl p-4">
                 <div className="text-xs font-bold text-emerald-700 uppercase tracking-wide mb-3">Earnings</div>
@@ -194,14 +197,14 @@ const Payslip = ({ payroll, onClose }) => {
             </div>
 
             {/* Net Salary */}
-            <div className="bg-indigo-600 text-white rounded-xl px-6 py-4 flex justify-between items-center">
+            <div className="bg-indigo-600 text-white rounded-xl px-5 py-4 flex flex-wrap gap-2 justify-between items-center">
               <div>
                 <div className="text-sm font-medium opacity-90">Net Salary (Take Home)</div>
                 <div className="text-xs opacity-70 mt-0.5">
                   ({fmt(grossEarnings)} − {fmt(totalDeductions)})
                 </div>
               </div>
-              <div className="text-3xl font-extrabold tracking-tight">{fmt(payroll.netSalary)}</div>
+              <div className="text-xl font-semibold tracking-tight">{fmt(payroll.netSalary)}</div>
             </div>
 
             {payroll.notes && (

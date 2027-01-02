@@ -4,6 +4,7 @@ import Employee from "../models/Employee.js";
 import { getJwtSecret } from "../utils/jwtSecret.js";
 import { resolveEmployeeForAuthUser } from "../utils/employeeUserLink.js";
 import { createNotificationForUser } from "./notificationController.js";
+import { getEmployeeWorkingAccess } from "../config/workingHours.js";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -206,6 +207,10 @@ const handleApprovalRedirect = (res, user, req) => {
   }
   if (user.approvalStatus === "rejected") {
     return redirectToLogin(res, "account_rejected", req);
+  }
+  const workingAccess = getEmployeeWorkingAccess(user);
+  if (!workingAccess.allowed) {
+    return redirectToLogin(res, workingAccess.code, req);
   }
   return redirectWithAuthSuccess(res, user, req);
 };

@@ -1,7 +1,8 @@
 // components/common/BreakTimer.jsx
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Clock, Coffee, Utensils, Moon, Bell } from 'lucide-react';
+import { useState, useEffect, useRef } from 'react';
+import { useOutletContext } from 'react-router-dom';
+import { Coffee, Utensils, CupSoda, Bell } from 'lucide-react';
 import API from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import audioService from './AudioService';
@@ -9,53 +10,28 @@ import { usePresence } from '../../context/PresenceContext';
 import {
   BREAK_DURATIONS_MINUTES,
   BREAK_LABELS,
+  BREAK_WINDOWS,
   computeAvailableBreaks,
   computeBreakEndTimestamp,
   computeRemainingSecondsFromEnd,
 } from '../../config/breakConfig';
+import { getCompanySeconds } from '../../utils/companyTime';
 
-// Break schedule / presentation. Labels and durations come from the shared
-// config so the frontend and backend business rules cannot drift apart.
-const BREAK_CONFIG = {
-  breakfast: {
-    label: BREAK_LABELS.breakfast,
-    icon: Coffee,
-    iconColor: 'text-amber-600',
-    bgColor: 'bg-amber-50 border-amber-200',
-    buttonColor: 'bg-amber-500 hover:bg-amber-600',
-    duration: BREAK_DURATIONS_MINUTES.breakfast,
-    start: { hours: 10, minutes: 0 },
-    end: { hours: 11, minutes: 0 }
-  },
-  lunch: {
-    label: BREAK_LABELS.lunch,
-    icon: Utensils,
-    iconColor: 'text-orange-600',
-    bgColor: 'bg-orange-50 border-orange-200',
-    buttonColor: 'bg-orange-500 hover:bg-orange-600',
-    duration: BREAK_DURATIONS_MINUTES.lunch,
-    start: { hours: 12, minutes: 30 },
-    end: { hours: 14, minutes: 30 }
-  },
-  tea: {
-    label: BREAK_LABELS.tea,
-    icon: Moon,
-    iconColor: 'text-blue-600',
-    bgColor: 'bg-blue-50 border-blue-200',
-    buttonColor: 'bg-blue-500 hover:bg-blue-600',
-    duration: BREAK_DURATIONS_MINUTES.tea,
-    start: { hours: 15, minutes: 0 },
-    end: { hours: 16, minutes: 0 }
-  }
-};
+const breakIcons = { breakfast: Coffee, lunch: Utensils, tea: CupSoda };
+
+const formatWindowTime = ({ hours, minutes }) =>
+  `${hours % 12 || 12}:${String(minutes).padStart(2, "0")} ${hours < 12 ? "AM" : "PM"}`;
 
 const BreakTimer = () => {
   const { user } = useAuth();
+  const outletContext = useOutletContext() || {};
+  const { now: serverNow, serverTimeReady } = outletContext;
   const { trackBreakStart, trackBreakEnd } = usePresence();
   
   // ─── STATE ──────────────────────────────────────────────────────────────
   const [availableBreaks, setAvailableBreaks] = useState([]);
   const [takenBreaks, setTakenBreaks] = useState([]);
+  const [attendanceActive, setAttendanceActive] = useState(false);
   const [currentBreak, setCurrentBreak] = useState(null);
   const [isOnBreak, setIsOnBreak] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
@@ -96,21 +72,24 @@ const BreakTimer = () => {
     try {
       const response = await API.get('/attendance/break/status');
       const data = response.data?.data || response.data || {};
-      
-      console.log('📡 Break Status Response:', data);
+      setError(null);
+      const nextAttendanceActive = Boolean(data.attendanceActive);
+      setAttendanceActive(nextAttendanceActive);
       
       const nextTaken = Array.isArray(data.takenBreaks) ? data.takenBreaks : [];
       setTakenBreaks(nextTaken);
       setAvailableBreaks(
         Array.isArray(data.availableBreaks)
           ? data.availableBreaks
-          : computeAvailableBreaks(nextTaken, data.currentBreak?.type || null)
+          : nextAttendanceActive
+            ? computeAvailableBreaks(nextTaken, data.currentBreak?.type || null)
+            : []
       );
       
       if (data.isOnBreak && data.currentBreak) {
-        const breakConfig = BREAK_CONFIG[data.currentBreak.type];
+        const duration = BREAK_DURATIONS_MINUTES[data.currentBreak.type];
         const remaining = data.currentBreak.remainingSeconds || 0;
-        const total = breakConfig?.duration * 60 || 900;
+        const total = duration * 60 || 900;
         
         console.log(`✅ On Break: ${data.currentBreak.label}, Remaining: ${remaining}s`);
         
@@ -152,12 +131,21 @@ const BreakTimer = () => {
     } catch (err) {
       console.error('Failed to fetch break status:', err);
       setError('Failed to load break status');
+      setAttendanceActive(false);
+      setAvailableBreaks([]);
     }
   };
 
   // Store ref to fetchBreakStatus for use in effects
   useEffect(() => {
     fetchBreakStatusRef.current = fetchBreakStatus;
+  }, []);
+
+  useEffect(() => {
+    const refreshAttendanceStatus = () => fetchBreakStatusRef.current?.();
+    window.addEventListener('sems:attendance-updated', refreshAttendanceStatus);
+    return () =>
+      window.removeEventListener('sems:attendance-updated', refreshAttendanceStatus);
   }, []);
 
   // ─── AUTO END BREAK ──────────────────────────────────────────────────
@@ -201,6 +189,7 @@ const BreakTimer = () => {
       
       // Notify Supabase Presence that the employee is back online
       trackBreakEnd();
+      window.dispatchEvent(new Event('sems:attendance-updated'));
       
     } catch (err) {
       console.error('Failed to auto end break:', err);
@@ -270,6 +259,7 @@ const BreakTimer = () => {
 
   // ─── START BREAK ──────────────────────────────────────────────────────
   const startBreak = async (breakType) => {
+    if (!attendanceActive || loading) return;
     setLoading(true);
     setError(null);
     hasAutoEndedRef.current = false;
@@ -278,7 +268,7 @@ const BreakTimer = () => {
       console.log(`▶️ Starting ${breakType} break...`);
       const response = await API.post('/attendance/break/start', { breakType });
       const data = response.data?.data || response.data || {};
-      const breakConfig = BREAK_CONFIG[breakType];
+      const duration = BREAK_DURATIONS_MINUTES[breakType];
       
       if (soundEnabledRef.current) {
         try {
@@ -294,9 +284,9 @@ const BreakTimer = () => {
       setShowBreakAlert(true);
       setTimeout(() => setShowBreakAlert(false), 5000);
       
-      const breakLabel = breakConfig?.label || breakType;
-      const remaining = data.remainingSeconds || breakConfig?.duration * 60 || 900;
-      const total = breakConfig?.duration * 60 || 900;
+      const breakLabel = BREAK_LABELS[breakType] || breakType;
+      const remaining = data.remainingSeconds || duration * 60 || 900;
+      const total = duration * 60 || 900;
       
       console.log(`✅ Break started: ${breakLabel}, Remaining: ${remaining}s`);
       
@@ -327,6 +317,7 @@ const BreakTimer = () => {
         data?.breakStartTime ||
         new Date().toISOString();
       trackBreakStart(breakType, breakStartedAt);
+      window.dispatchEvent(new Event('sems:attendance-updated'));
       
     } catch (err) {
       console.error('Failed to start break:', err);
@@ -402,18 +393,16 @@ const BreakTimer = () => {
     return () => clearTimeout(timerId);
   }, []);
 
-      // Refresh available breaks locally every 30s without hitting the backend.
+      // Re-read availability from the server as the company-local break windows change.
   useEffect(() => {
     const interval = setInterval(() => {
-      if (isMountedRef.current && !isOnBreak) {
-        setAvailableBreaks(computeAvailableBreaks(takenBreaks, null));
-      }
+          if (isMountedRef.current && !isOnBreak) fetchBreakStatusRef.current?.();
     }, 30000);
 
     return () => {
       clearInterval(interval);
     };
-  }, [isOnBreak, takenBreaks]);
+  }, [isOnBreak]);
 
   // ─── EFFECT: START TIMER IF ON BREAK ────────────────────────────────
   useEffect(() => {
@@ -452,264 +441,64 @@ const BreakTimer = () => {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // ─── GET BREAK ICON ──────────────────────────────────────────────────
-  const getBreakIcon = (type) => {
-    const config = BREAK_CONFIG[type];
-    if (!config) return Coffee;
-    return config.icon;
-  };
-
-  const getBreakColor = (type) => {
-    const config = BREAK_CONFIG[type];
-    if (!config) return 'text-gray-600';
-    return config.iconColor;
-  };
-
-  const getBreakBgColor = (type) => {
-    const config = BREAK_CONFIG[type];
-    if (!config) return 'bg-gray-50 border-gray-200';
-    return config.bgColor;
-  };
-
-  const getAvailableBreakConfig = (type) => {
-    return BREAK_CONFIG[type] || null;
-  };
-
-  const getBreakStatusMessage = () => {
-    if (isOnBreak && currentBreak) {
-      return `Currently on ${currentBreak.label} break`;
-    }
-    if (availableBreaks.length > 0) {
-      return `${availableBreaks.length} break(s) available`;
-    }
-    return 'No breaks available at this time';
-  };
+  const companySeconds = serverTimeReady && serverNow ? getCompanySeconds(serverNow) : null;
+  const minutes = companySeconds === null ? null : Math.floor(companySeconds / 60);
 
   return (
-    <div className="break-timer-container space-y-4">
-      {error && (
-        <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-          {error}
-        </div>
-      )}
-
+    <section className="eh-card eh-breaks">
+      <h2><Coffee />Break availability</h2>
+      {error && <p role="alert">{error}</p>}
       {showBreakAlert && (
-        <div className={`p-4 rounded-xl border shadow-lg animate-slide-in ${
-          breakAlertType === 'start' 
-            ? 'bg-green-50 border-green-300 text-green-800'
-            : 'bg-orange-50 border-orange-300 text-orange-800'
-        }`}>
-          <div className="flex items-center gap-3">
-            <Bell size={20} className={breakAlertType === 'start' ? 'text-green-600' : 'text-orange-600'} />
-            <div>
-              <p className="font-semibold text-sm">
-                {breakAlertType === 'start' 
-                  ? `✅ ${currentBreak?.label || 'Break'} started!`
-                  : `⏰ ${currentBreak?.label || 'Break'} ended!`}
-              </p>
-              <p className="text-xs opacity-75">
-                {breakAlertType === 'start' 
-                  ? 'You are now on break. Enjoy your time!'
-                  : 'Back to work! You are now online.'}
-              </p>
-            </div>
-          </div>
-        </div>
+        <p role="status">
+          <Bell size={16} /> {currentBreak?.label || 'Break'} {breakAlertType === 'start' ? 'started' : 'ended'}
+        </p>
       )}
-
-      {!isOnBreak && availableBreaks.length > 0 && (
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6">
-          <div className="flex items-center justify-between mb-4">
-            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider">
-              Take a Break
-            </h3>
-            <span className="text-xs text-gray-400">
-              {new Date().toLocaleTimeString()}
-            </span>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            {availableBreaks.map((breakItem) => {
-              const Icon = getBreakIcon(breakItem.type);
-              const config = getAvailableBreakConfig(breakItem.type);
-              const remainingMins = Math.floor(breakItem.remainingSeconds / 60);
-              const remainingSecs = breakItem.remainingSeconds % 60;
-              
-              return (
-                <button
-                  key={breakItem.type}
-                  onClick={() => startBreak(breakItem.type)}
-                  disabled={loading}
-                  className={`flex items-center gap-3 px-5 py-3 rounded-xl font-medium transition-all transform hover:scale-105 active:scale-95 ${getBreakBgColor(breakItem.type)} text-gray-700 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed`}
-                >
-                  <Icon size={20} className={getBreakColor(breakItem.type)} />
-                  <span>{breakItem.label}</span>
-                  <span className="text-xs bg-white/60 px-2 py-0.5 rounded-full text-gray-500">
-                    {config?.duration}m
-                  </span>
-                  {remainingMins < 5 && (
-                    <span className="text-xs text-amber-600 font-medium animate-pulse">
-                      ({remainingMins}m {remainingSecs}s left)
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-4 text-xs text-gray-400 border-t border-gray-100 pt-3">
-            <span className="flex items-center gap-1">
-              <Clock size={12} />
-              {getBreakStatusMessage()}
-            </span>
-          </div>
-        </div>
+      {!attendanceActive && !isOnBreak && (
+        <p role="status">Mark attendance before starting a break.</p>
       )}
-
-      {!isOnBreak && availableBreaks.length === 0 && (
-        <div className="bg-gray-50 rounded-2xl border border-gray-200 p-6 text-center">
-          <Clock size={24} className="text-gray-400 mx-auto mb-2" />
-          <p className="text-gray-500 text-sm">No breaks currently available</p>
-          <p className="text-xs text-gray-400 mt-1">
-            Breakfast: 10:00-11:00 | Lunch: 12:30-14:30 | Tea: 15:00-16:00
-          </p>
-          <p className="text-xs text-gray-400 mt-2">
-            Current time: {new Date().toLocaleTimeString()}
-          </p>
-        </div>
-      )}
-
       {isOnBreak && currentBreak && (
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-lg p-6 relative overflow-hidden">
-          <div className={`absolute inset-0 opacity-10 ${getBreakBgColor(currentBreak.type)}`} />
-          
-          <div className="absolute inset-0 border-2 border-transparent rounded-2xl animate-border-pulse" />
-          
-          <div className="relative z-10">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                {React.createElement(getBreakIcon(currentBreak.type), {
-                  size: 28,
-                  className: getBreakColor(currentBreak.type)
-                })}
-                <div>
-                  <h4 className="font-semibold text-gray-800 text-lg">
-                    {currentBreak.label} Break
-                  </h4>
-                  <p className="text-xs text-gray-500 flex items-center gap-1">
-                    <span className={`inline-block w-1.5 h-1.5 rounded-full ${
-                      isBreakEnding ? 'bg-red-500 animate-pulse' : 'bg-green-500 animate-pulse'
-                    }`} />
-                    {isBreakEnding ? '⚠️ Almost done!' : 'Active'}
-                  </p>
-                </div>
-              </div>
-              
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={endBreak}
-                  disabled={loading}
-                  className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl text-sm font-medium transition-colors disabled:opacity-50"
-                >
-                  End Break
-                </button>
-              </div>
-            </div>
-
-            <div className="text-center py-6">
-              <div className={`text-7xl font-mono font-bold tracking-wider transition-all duration-300 ${
-                isBreakEnding 
-                  ? 'text-red-600 animate-pulse' 
-                  : 'text-gray-900'
-              }`}>
-                {formatTime(remainingSeconds)}
-              </div>
-              <p className="text-xs text-gray-400 mt-2">
-                {isBreakEnding ? '⚠️ Break ending soon!' : '⏱️ Time remaining'}
-              </p>
-            </div>
-
-            <div className="mt-2 h-3 bg-gray-100 rounded-full overflow-hidden">
-              <div 
-                className={`h-full rounded-full transition-all duration-1000 ${
-                  isBreakEnding
-                    ? 'bg-gradient-to-r from-red-500 to-red-600 animate-pulse'
-                    : remainingSeconds <= 60
-                    ? 'bg-gradient-to-r from-amber-500 to-amber-600'
-                    : 'bg-gradient-to-r from-indigo-500 to-indigo-600'
-                }`}
-                style={{
-                  width: `${(remainingSeconds / currentBreak.totalSeconds) * 100}%`
-                }}
-              />
-            </div>
-
-            <div className="mt-4 grid grid-cols-3 gap-3 text-center text-xs">
-              <div>
-                <span className="text-gray-400 block">Started</span>
-                <span className="text-gray-700 font-medium">
-                  {currentBreak.startTime ? new Date(currentBreak.startTime).toLocaleTimeString() : '—'}
-                </span>
-              </div>
-              <div>
-                <span className="text-gray-400 block">Duration</span>
-                <span className="text-gray-700 font-medium">
-                  {BREAK_CONFIG[currentBreak.type]?.duration || 0}m
-                </span>
-              </div>
-              <div>
-                <span className="text-gray-400 block">Status</span>
-                <span className={`font-medium flex items-center justify-center gap-1 ${
-                  isBreakEnding ? 'text-red-600' : 'text-amber-600'
-                }`}>
-                  <span className={`inline-block w-1.5 h-1.5 rounded-full ${
-                    isBreakEnding ? 'bg-red-500 animate-pulse' : 'bg-amber-500 animate-pulse'
-                  }`} />
-                  {isBreakEnding ? '⚠️ Ending' : 'Active'}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-3 text-center">
-              <span className="text-xs text-gray-400">
-                {isBreakEnding 
-                  ? '⏰ Break will end automatically in a few seconds!'
-                  : 'Enjoy your break!'}
-              </span>
-            </div>
+        <div className="eh-active" data-ending={isBreakEnding}>
+          <div className="eh-between">
+            <strong>{currentBreak.label}</strong>
+            <button onClick={endBreak} disabled={loading}>End Break</button>
           </div>
+          <strong>{formatTime(remainingSeconds)}</strong>
+          <span>{isBreakEnding ? 'Ending soon' : 'Time remaining'}</span>
+          <progress aria-label="Break time remaining" value={remainingSeconds} max={currentBreak.totalSeconds} />
+          <span>Started {new Date(currentBreak.startTime).toLocaleTimeString()} &middot; {BREAK_DURATIONS_MINUTES[currentBreak.type]} min</span>
         </div>
       )}
+      <ul>
+        {Object.entries(BREAK_WINDOWS).map(([type, { start, end }]) => {
+          const Icon = breakIcons[type];
+          const available = isOnBreak ? null : availableBreaks.find(item => item.type === type);
+          const upcoming = minutes === null || minutes < start.hours * 60 + start.minutes;
+          const state = isOnBreak && currentBreak?.type === type ? 'Active'
+            : takenBreaks.includes(type) ? 'Taken'
+            : minutes === null ? 'Checking time'
+            : upcoming ? 'Upcoming'
+            : minutes >= end.hours * 60 + end.minutes ? 'Closed' : 'Unavailable';
 
-      <style>{`
-        @keyframes slideIn {
-          from {
-            transform: translateX(100%);
-            opacity: 0;
-          }
-          to {
-            transform: translateX(0);
-            opacity: 1;
-          }
-        }
-        .animate-slide-in {
-          animation: slideIn 0.3s ease-out;
-        }
-        @keyframes border-pulse {
-          0% { border-color: rgba(99, 102, 241, 0); }
-          50% { border-color: rgba(99, 102, 241, 0.3); }
-          100% { border-color: rgba(99, 102, 241, 0); }
-        }
-        .animate-border-pulse {
-          animation: border-pulse 2s ease-in-out infinite;
-        }
-        @keyframes pulse {
-          0%, 100% { opacity: 1; }
-          50% { opacity: 0.5; }
-        }
-        .animate-pulse {
-          animation: pulse 1.5s ease-in-out infinite;
-        }
-      `}</style>
-    </div>
+          return (
+            <li key={type}>
+              <Icon size={18} />
+              <div>
+                <strong>{BREAK_LABELS[type]}</strong>{' '}
+                <small>{available?.remainingMinutes ?? BREAK_DURATIONS_MINUTES[type]} min</small>
+                <span>{formatWindowTime(start)} &ndash; {formatWindowTime(end)}</span>
+              </div>
+              {available ? (
+                <button onClick={() => startBreak(type)} disabled={loading || !attendanceActive || !serverTimeReady} aria-label={`Start ${BREAK_LABELS[type]}`}>
+                  Start{available.remainingSeconds < 300 && ` (${formatTime(available.remainingSeconds)} left)`}
+                </button>
+              ) : (
+                <span data-state={state}>{state}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 };
 

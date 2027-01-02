@@ -81,9 +81,8 @@ export const getEmailStatus = async (req, res) => {
       data: {
         emailEnabled: process.env.EMAIL_ENABLED === "true",
         smtpConfigured: Boolean(
-          process.env.SMTP_HOST &&
-            process.env.SMTP_USER &&
-            process.env.SMTP_PASS
+          process.env.EMAIL_USER &&
+            process.env.EMAIL_PASS
         ),
         verification,
       },

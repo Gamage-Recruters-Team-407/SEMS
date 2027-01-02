@@ -59,6 +59,17 @@ export const AuthProvider = ({ children }) => {
     setEmployeeData(null);
   }, []);
 
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key === "token" && event.newValue === null) {
+        clearSession();
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+  }, [clearSession]);
+
   // ─── PATCH STORED USER ──────────────────────────────────────────────────
   const patchStoredUser = useCallback((patch) => {
     for (const storage of [localStorage, sessionStorage]) {
@@ -105,21 +116,6 @@ export const AuthProvider = ({ children }) => {
     window.addEventListener(EMPLOYEE_PROFILE_UPDATED, onEmployeeUpdated);
     return () => window.removeEventListener(EMPLOYEE_PROFILE_UPDATED, onEmployeeUpdated);
   }, [patchStoredUser]);
-
-  // ─── GET BROWSER DATE/TIME ──────────────────────────────────────────────
-  const getBrowserDateTime = () => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, "0");
-    const day = String(now.getDate()).padStart(2, "0");
-    const dateStr = `${year}-${month}-${day}`;
-
-    const hours = String(now.getHours()).padStart(2, "0");
-    const minutes = String(now.getMinutes()).padStart(2, "0");
-    const timeStr = `${hours}:${minutes}`;
-
-    return { date: dateStr, time: timeStr };
-  };
 
   // ─── FETCH BREAK STATUS ──────────────────────────────────────────────────
   const fetchBreakStatus = useCallback(async () => {
@@ -179,6 +175,7 @@ export const AuthProvider = ({ children }) => {
       const employee = await fetchOrCreateEmployee(authUser);
 
       const userObj = {
+        signedInAt: Date.now(),
         _id: authUser?._id,
         name: authUser?.name,
         email: authUser?.email,
@@ -192,23 +189,6 @@ export const AuthProvider = ({ children }) => {
       setUser(userObj);
       setEmployeeData(employee);
 
-      if (userObj) {
-        setTimeout(async () => {
-          try {
-            const { date, time } = getBrowserDateTime();
-            const checkInRes = await authService.checkIn({
-              date,
-              checkInTime: time,
-              location: "Office"
-            });
-            if (checkInRes && checkInRes.attendance) {
-              localStorage.setItem("attendanceId", checkInRes.attendance._id);
-            }
-          } catch (checkInErr) {
-            console.error("Auto check-in failed during login:", checkInErr);
-          }
-        }, 100);
-      }
       return data;
     } catch (err) {
       const message =
@@ -244,6 +224,7 @@ export const AuthProvider = ({ children }) => {
       const employee = await fetchOrCreateEmployee(authUser);
 
       const userObj = {
+        signedInAt: Date.now(),
         _id: authUser?._id,
         name: authUser?.name,
         email: authUser?.email,
@@ -257,23 +238,6 @@ export const AuthProvider = ({ children }) => {
       setUser(userObj);
       setEmployeeData(employee);
 
-      if (userObj) {
-        setTimeout(async () => {
-          try {
-            const { date, time } = getBrowserDateTime();
-            const checkInRes = await authService.checkIn({
-              date,
-              checkInTime: time,
-              location: "Office"
-            });
-            if (checkInRes && checkInRes.attendance) {
-              localStorage.setItem("attendanceId", checkInRes.attendance._id);
-            }
-          } catch (checkInErr) {
-            console.error("Auto check-in failed during signup:", checkInErr);
-          }
-        }, 100);
-      }
       return data;
     } catch (err) {
       const message =
@@ -288,22 +252,11 @@ export const AuthProvider = ({ children }) => {
   };
 
   // ─── LOGOUT ────────────────────────────────────────────────────────────────
-  const logout = useCallback(async () => {
+  const logout = useCallback(async ({ notifyServer = true } = {}) => {
     setLoading(true);
 
     try {
-      if (user) {
-        try {
-          const { date, time } = getBrowserDateTime();
-          await authService.checkOut({
-            date,
-            checkOutTime: time
-          });
-        } catch (checkOutErr) {
-          console.error("Auto check-out failed during logout:", checkOutErr);
-        }
-      }
-      await authService.logout();
+      if (notifyServer) await authService.logout();
     } catch (err) {
       console.error("Logout request failed:", err);
     } finally {
@@ -312,12 +265,13 @@ export const AuthProvider = ({ children }) => {
       setEmployeeData(null);
       setLoading(false);
     }
-  }, [clearSession, user]);
+  }, [clearSession]);
 
   // ─── PERSIST SESSION ──────────────────────────────────────────────────────
   const persistSession = (data) => {
     const authUser = data?.user || data;
     const userObj = {
+      signedInAt: Date.now(),
       _id: authUser?._id,
       name: authUser?.name,
       email: authUser?.email,
@@ -353,23 +307,6 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem("user", JSON.stringify(updatedUserObj));
       setUser(updatedUserObj);
 
-      if (updatedUserObj) {
-        setTimeout(async () => {
-          try {
-            const { date, time } = getBrowserDateTime();
-            const checkInRes = await authService.checkIn({
-              date,
-              checkInTime: time,
-              location: "Office",
-            });
-            if (checkInRes?.attendance) {
-              localStorage.setItem("attendanceId", checkInRes.attendance._id);
-            }
-          } catch (checkInErr) {
-            console.error("Auto check-in failed after Google login:", checkInErr);
-          }
-        }, 100);
-      }
       return data;
     } catch (err) {
       const message =
@@ -409,46 +346,6 @@ export const AuthProvider = ({ children }) => {
     }
   }, [fetchBreakStatus]);
 
-  // ─── AUTO CHECK-IN ON SESSION RESTORE / GOOGLE OAUTH (ONCE PER DAY) ─────
-  // Covers employees who stay logged in across days or who
-  // sign in through GoogleAuthCallback (which bypasses AuthContext.login).
-  useEffect(() => {
-    if (!token || user?.role !== "Employee") return;
-
-    const identity = user?._id || user?.email;
-    if (!identity) return;
-
-    const { date, time } = getBrowserDateTime();
-    const cacheKey = `checkedIn_${identity}`;
-    if (localStorage.getItem(cacheKey) === date) return;
-
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await authService.checkIn({
-          date,
-          checkInTime: time,
-          location: "Office",
-        });
-        if (cancelled) return;
-        localStorage.setItem(cacheKey, date);
-        if (res?.attendance?._id) {
-          localStorage.setItem("attendanceId", res.attendance._id);
-        }
-        window.dispatchEvent(new Event("attendance-checked-in"));
-      } catch (err) {
-        // 400 "Already checked in today" means attendance is already recorded.
-        if (err?.response?.status === 400) {
-          localStorage.setItem(cacheKey, date);
-        }
-      }
-    }, 150);
-
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [token, user?._id, user?.email, user?.role]);
 
   const clearError = () => {
     setError(null);

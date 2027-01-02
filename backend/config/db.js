@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import dns from "dns";
+import { blockSharedDatabase } from "./deployment.js";
 
 // Only override DNS servers in local Windows development, not on Vercel/AWS Lambda
 if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
@@ -7,6 +8,9 @@ if (!process.env.VERCEL && !process.env.AWS_LAMBDA_FUNCTION_NAME) {
 }
 
 export const connectDB = async () => {
+  if (blockSharedDatabase()) {
+    throw new Error("Shared database access is disabled outside production on Vercel.");
+  }
   try {
     if (mongoose.connection.readyState >= 1) {
       return;

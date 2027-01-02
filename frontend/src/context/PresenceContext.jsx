@@ -28,7 +28,7 @@ import {
 } from 'react';
 import { isSupabaseConfigured, supabase } from '../lib/supabaseClient';
 import { createPresenceQueue } from '../utils/presenceQueue';
-import { getAllowedBreakSeconds, getBreakLabel } from '../config/breakConfig';
+import { getBreakLabel } from '../config/breakConfig';
 import { useAuth } from './AuthContext';
 import API from '../services/api';
 
@@ -87,14 +87,18 @@ export const PresenceProvider = ({ children }) => {
   const { user } = useAuth();
 
   // 'connected' | 'reconnecting' | 'disconnected'
-  const [wsStatus, setWsStatus] = useState('disconnected');
+  const [wsStatus, setWsStatus] = useState(
+    isSupabaseConfigured ? 'connecting' : 'unavailable'
+  );
 
   // Admin/HR only: Map<presenceKey (employeeId), presencePayload>
   const [presenceMap, setPresenceMap] = useState(() => new Map());
 
   // Employee only: last /attendance/break/status response
   const [breakStatus, setBreakStatus] = useState(null);
-  const [onlineStatus, setOnlineStatus] = useState('Offline');
+  const [onlineStatus, setOnlineStatus] = useState(
+    isSupabaseConfigured ? 'Connecting' : 'Unavailable'
+  );
 
   const channelRef = useRef(null);
   const queueRef = useRef(null);
@@ -115,12 +119,6 @@ export const PresenceProvider = ({ children }) => {
       const data = response.data?.data || response.data || {};
 
       setBreakStatus(data);
-
-      if (data?.isOnBreak && data?.currentBreak) {
-        setOnlineStatus(getBreakLabel(data.currentBreak.type));
-      } else if (data?.onlineStatus) {
-        setOnlineStatus(data.onlineStatus);
-      }
 
       return data;
     } catch (err) {
@@ -192,7 +190,15 @@ export const PresenceProvider = ({ children }) => {
     }
 
     // Missing env vars: do not spin up a channel against the placeholder URL.
-    if (!isSupabaseConfigured) return;
+    if (!isSupabaseConfigured) {
+      setWsStatus('unavailable');
+      setPresenceMap(new Map());
+      if (user.role === 'Employee') setOnlineStatus('Unavailable');
+      return;
+    }
+
+    setWsStatus('connecting');
+    if (user.role === 'Employee') setOnlineStatus('Connecting');
 
     const isAdmin = user.role === 'Admin' || user.role === 'HR';
     const isEmployee = user.role === 'Employee';
@@ -295,7 +301,7 @@ export const PresenceProvider = ({ children }) => {
     const handleBrowserOffline = () => {
       if (cancelled) return;
       setWsStatus('reconnecting');
-      if (isEmployee) setOnlineStatus('Offline');
+      if (isEmployee) setOnlineStatus('Reconnecting');
     };
     window.addEventListener('offline', handleBrowserOffline);
 
@@ -377,7 +383,7 @@ export const PresenceProvider = ({ children }) => {
       ) {
         // Do not set disconnected here: supabase-js reconnects automatically.
         setWsStatus('reconnecting');
-        if (isEmployee) setOnlineStatus('Offline');
+        if (isEmployee) setOnlineStatus('Reconnecting');
       }
     });
 
@@ -420,10 +426,23 @@ export const PresenceProvider = ({ children }) => {
   // ── Employee break actions ────────────────────────────────────────────────
   const trackBreakStart = useCallback(
     (breakType, breakStartedAt) => {
-      if (!user || !queueRef.current) return;
+      if (!user) return;
 
       const startedAt = breakStartedAt || new Date().toISOString();
       const label = getBreakLabel(breakType);
+      setBreakStatus((prev) => {
+        const prevTaken = Array.isArray(prev?.takenBreaks) ? prev.takenBreaks : [];
+        return {
+          ...(prev || {}),
+          isOnBreak: true,
+          onlineStatus: label,
+          takenBreaks: prevTaken.includes(breakType)
+            ? prevTaken
+            : [...prevTaken, breakType],
+          currentBreak: { type: breakType, label, startTime: startedAt },
+        };
+      });
+      if (!queueRef.current) return;
 
       queueRef.current.track(
         buildPayload(user, 'on_break', breakType, startedAt),
@@ -437,52 +456,34 @@ export const PresenceProvider = ({ children }) => {
         breakStartedAt: startedAt,
       });
 
-      setOnlineStatus(label);
-      setBreakStatus((prev) => {
-        const prevTaken = Array.isArray(prev?.takenBreaks) ? prev.takenBreaks : [];
-        return {
-          ...(prev || {}),
-          isOnBreak: true,
-          onlineStatus: label,
-          takenBreaks: prevTaken.includes(breakType)
-            ? prevTaken
-            : [...prevTaken, breakType],
-          currentBreak: {
-            type: breakType,
-            label,
-            startTime: startedAt,
-            remainingSeconds: getAllowedBreakSeconds(
-              breakType,
-              new Date(startedAt).getTime()
-            ),
-          },
-        };
-      });
+      if (wsStatus === 'connected') setOnlineStatus(label);
     },
-    [user]
+    [user, wsStatus]
   );
 
   const trackBreakEnd = useCallback(() => {
-    if (!user || !queueRef.current) return;
+    if (!user) return;
 
-    queueRef.current.track(
-      buildPayload(user, 'online'),
-      { isBreakAction: true } // 0–2s jitter
-    );
+    if (queueRef.current) {
+      queueRef.current.track(
+        buildPayload(user, 'online'),
+        { isBreakAction: true } // 0–2s jitter
+      );
+    }
 
     broadcastRef.current?.postMessage({
       presenceKey: presenceKeyRef.current,
       action: 'end',
     });
 
-    setOnlineStatus('Online');
     setBreakStatus((prev) => ({
       ...(prev || {}),
       isOnBreak: false,
       onlineStatus: 'Online',
       currentBreak: null,
     }));
-  }, [user]);
+    if (wsStatus === 'connected') setOnlineStatus('Online');
+  }, [user, wsStatus]);
 
   const value = useMemo(
     () => ({

@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from "react";
+import "../components/admin/Management.css";
+import { useState, useEffect, useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import API from "../services/api";
 import { useAuth } from "../context/AuthContext";
@@ -48,7 +49,8 @@ const EmployeeAccount = () => {
   }, [id, canAccessTasks]);
 
   useEffect(() => {
-    fetchAccount();
+    const timer = setTimeout(fetchAccount, 0);
+    return () => clearTimeout(timer);
   }, [fetchAccount]);
 
   const handleProgressChange = async (taskId, progress) => {
@@ -84,7 +86,7 @@ const EmployeeAccount = () => {
   const completedTasks = tasks.filter((t) => t.status === "Completed");
 
   return (
-    <div className="p-8 max-w-5xl mx-auto">
+    <div className="am max-w-5xl mx-auto">
       <Link
         to="/employees"
         className="inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-700 font-medium mb-6"
@@ -160,7 +162,7 @@ const EmployeeAccount = () => {
                   <div className="space-y-4">
                     {activeTasks.map((task) => (
                       <TaskItem
-                        key={task._id}
+                        key={`${task._id}:${task.progress ?? 0}`}
                         task={task}
                         onProgressChange={handleProgressChange}
                       />
@@ -176,7 +178,7 @@ const EmployeeAccount = () => {
                   <div className="space-y-4">
                     {completedTasks.map((task) => (
                       <TaskItem
-                        key={task._id}
+                        key={`${task._id}:${task.progress ?? 0}`}
                         task={task}
                         onProgressChange={handleProgressChange}
                       />
@@ -194,10 +196,6 @@ const EmployeeAccount = () => {
 
 const TaskItem = ({ task, onProgressChange }) => {
   const [localProgress, setLocalProgress] = useState(task.progress ?? 0);
-
-  useEffect(() => {
-    setLocalProgress(task.progress ?? 0);
-  }, [task.progress]);
 
   const isOverdue =
     task.dueDate &&
@@ -226,7 +224,7 @@ const TaskItem = ({ task, onProgressChange }) => {
           }`}
         >
           <Calendar size={14} />
-          Due: {new Date(task.dueDate).toLocaleDateString()}
+          Due: {new Date(task.dueDate).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
           {isOverdue && " (Overdue)"}
         </p>
       )}

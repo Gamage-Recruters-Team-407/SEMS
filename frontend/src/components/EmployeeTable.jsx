@@ -1,47 +1,6 @@
 import { useState } from "react";
-import {
-  UserCheck, UserX, Pencil, Trash2, Paperclip, ShieldAlert,
-  ChevronUp, ChevronDown, ChevronsUpDown, Clock, Loader2, User, Shield, Briefcase, Eye
-} from "lucide-react";
-
-// ─── Constants & Badges ──────────────────────────────────────────────────────
-const STATUS_STYLES = {
-  Active: "bg-emerald-100 text-emerald-700 border border-emerald-200",
-  Inactive: "bg-gray-100 text-gray-600 border border-gray-200",
-  "On Leave": "bg-amber-100 text-amber-700 border border-amber-200",
-  Terminated: "bg-red-100 text-red-700 border border-red-200",
-};
-
-const ROLE_STYLES = {
-  Admin: "bg-purple-100 text-purple-700 border border-purple-200",
-  HR: "bg-pink-100 text-pink-700 border border-pink-200",
-  Manager: "bg-blue-100 text-blue-700 border border-blue-200",
-  Employee: "bg-indigo-100 text-indigo-700 border border-indigo-200",
-};
-
-const StatusBadge = ({ status }) => (
-  <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${STATUS_STYLES[status] || STATUS_STYLES.Inactive}`}>
-    {status === "Active" ? <UserCheck size={11} /> : <UserX size={11} />}
-    {status}
-  </span>
-);
-
-const RoleBadge = ({ role }) => {
-  const getIcon = () => {
-    switch (role) {
-      case "Admin": return <ShieldAlert size={11} />;
-      case "Manager": return <Shield size={11} />;
-      case "HR": return <Briefcase size={11} />;
-      default: return <User size={11} />;
-    }
-  };
-  return (
-    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${ROLE_STYLES[role] || ROLE_STYLES.Employee}`}>
-      {getIcon()}
-      {role || "Employee"}
-    </span>
-  );
-};
+import { ChevronUp, ChevronDown, ChevronsUpDown, Loader2 } from "lucide-react";
+import { EmployeeActions, RoleBadge, StatusBadge } from "./EmployeeActions";
 
 const AVATAR_COLORS = [
   "bg-indigo-500", "bg-violet-500", "bg-pink-500", "bg-rose-500",
@@ -86,21 +45,9 @@ const SortIcon = ({ field, sortField, sortDir }) => {
     : <ChevronDown size={13} className="text-indigo-500 ml-1" />;
 };
 
-// ─── Updated Grid Columns Configuration ───────────────────────────────────────
-// Added 100px explicit allocation for the Role badge component column
-const TABLE_GRID =
-  "grid-cols-[36px_130px_minmax(160px,1fr)_minmax(180px,1fr)_120px_100px_110px_110px_1fr]";
-
-const COLUMNS = [
-  { key: null,          label: "" },
-  { key: "employeeId",  label: "Employee ID" },
-  { key: "firstName",   label: "Name" },
-  { key: "email",       label: "Email" },
-  { key: "department",  label: "Department" },
-  { key: "role",        label: "Role" }, // <-- New Column
-  { key: "joiningDate", label: "Joined" },
-  { key: "status",      label: "Status" },
-  { key: null,          label: "Actions" },
+const columns = [
+  ["firstName", "Employee"], ["email", "Email"], ["department", "Department"],
+  ["role", "Role"], ["joiningDate", "Joined"], ["status", "Status"],
 ];
 
 const EmployeeTable = ({
@@ -129,7 +76,6 @@ const EmployeeTable = ({
     "Operations", "IT", "Design", "Legal", "Support",
   ];
   const STATUSES = ["Active", "Inactive", "On Leave", "Terminated"];
-  const ROLES = ["Admin", "HR", "Manager", "Employee"]; // Optional if inline editing roles
 
   const handleInlineCommit = async (empId, field, value) => {
     const key = `${empId}-${field}`;
@@ -141,180 +87,97 @@ const EmployeeTable = ({
 
   const formatDate = (d) => {
     if (!d) return "—";
-    return new Date(d).toLocaleDateString("en-US", {
-      year: "numeric", month: "short", day: "numeric",
+    return new Date(d).toLocaleDateString("en-GB", {
+      year: "numeric", month: "short", day: "2-digit",
     });
   };
 
+
+  function editable(emp, field, options) {
+    const value = emp[field];
+    const label = field === "status" ? <StatusBadge status={value} /> : value || "—";
+    if (!onInlineUpdate) return label;
+    if (editingCell?.empId === emp._id && editingCell.field === field) {
+      if (inlineSaving) return <Loader2 className="animate-spin" size={16} />;
+      return (
+        <select autoFocus aria-label={`Change ${field}`} defaultValue={value || ""}
+          onBlur={() => setEditingCell(null)}
+          onKeyDown={e => { if (e.key === "Escape") setEditingCell(null); }}
+          onChange={e => handleInlineCommit(emp._id, field, e.target.value)}>
+          {!options.includes(value) && <option value={value || ""}>{value || "Select"}</option>}
+          {options.map(option => <option key={option}>{option}</option>)}
+        </select>
+      );
+    }
+    return (
+      <button className="wf-inline" title={`Edit ${field}: ${value || "Unassigned"}`}
+        disabled={!!inlineSaving} onClick={() => setEditingCell({empId: emp._id, field})}>
+        {label}
+      </button>
+    );
+  }
+
+  const selection = canSelect && (
+    <input type="checkbox" aria-label="Select all employees on this page" checked={allSelected}
+      ref={node => { if (node) node.indeterminate = someSelected && !allSelected; }}
+      onChange={onSelectAll} />
+  );
   return (
-    <div className="overflow-x-auto">
-      <div className="min-w-[1020px]"> {/* Increased slightly to hold structural column safely */}
-        {/* Table Header */}
-        <div className={`grid ${TABLE_GRID} gap-3 px-5 py-3 bg-gray-50 border-b border-gray-100 text-xs font-semibold text-gray-500 uppercase tracking-wider`}>
-          <div className="flex items-center justify-center">
-            {canSelect && (
-              <input
-                type="checkbox"
-                checked={allSelected}
-                ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
-                onChange={onSelectAll}
-                className="w-4 h-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-              />
-            )}
-          </div>
-
-          {COLUMNS.slice(1).map((col) =>
-            col.key ? (
-              <button
-                key={col.key}
-                onClick={() => onSort(col.key)}
-                className="flex items-center text-left uppercase tracking-wider font-semibold text-gray-500 hover:text-indigo-600 transition text-xs"
-              >
-                {col.label}
-                <SortIcon field={col.key} sortField={sortField} sortDir={sortDir} />
-              </button>
-            ) : (
-              <span key={col.label} className="text-left">{col.label}</span>
-            )
-          )}
-        </div>
-
-        {/* Rows Container */}
-        <div className="divide-y divide-gray-50">
-          {employees.map((emp) => {
-            const isSelected = selectedIds.has(emp._id);
-            const fullName = `${emp.firstName} ${emp.lastName}`;
-
+    <>
+      <div className="wf-small-sort">
+        {canSelect && <label>{selection} Select page</label>}
+        <select aria-label="Sort employees" value={sortField} onChange={e => onSort(e.target.value)}>
+          <option value="createdAt">Date added</option>
+          <option value="employeeId">Employee ID</option>
+          {columns.filter(([key]) => key !== "role").map(([key, label]) =>
+            <option key={key} value={key}>{label}</option>)}
+        </select>
+        <button aria-label="Reverse order" onClick={() => onSort(sortField)}>
+          <SortIcon field={sortField} {...{sortField, sortDir}} />
+        </button>
+      </div>
+      <table className="wf-list" aria-label="Employee directory">
+        <thead><tr>
+          {canSelect && <th className="wf-check">{selection}</th>}
+          {columns.map(([key, label]) => (
+            <th key={key} scope="col" className={`wf-${key}`}
+              aria-sort={key === sortField ? (sortDir === "asc" ? "ascending" : "descending") : undefined}>
+              {key === "role" ? label : (
+                <button onClick={() => onSort(key)}>{label}<SortIcon field={key} {...{sortField, sortDir}} /></button>
+              )}
+              {key === "firstName" && <button title="Sort by employee ID" onClick={() => onSort("employeeId")}>
+                ID<SortIcon field="employeeId" {...{sortField, sortDir}} />
+              </button>}
+            </th>
+          ))}
+          <th className="wf-end"><span className="sr-only">Actions</span></th>
+        </tr></thead>
+        <tbody>
+          {employees.map(emp => {
+            const name = `${emp.firstName} ${emp.lastName}`;
+            const checked = selectedIds.has(emp._id);
             return (
-              <div
-                key={emp._id}
-                className={`grid ${TABLE_GRID} gap-3 items-center px-5 py-3.5 transition group ${isSelected ? "bg-indigo-50/60" : "hover:bg-indigo-50/20"}`}
-              >
-                {/* Checkbox */}
-                <div className="flex items-center justify-center">
-                  {canSelect && (
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => onToggleSelect(emp._id)}
-                      className="w-4 h-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                    />
-                  )}
-                </div>
-
-                {/* ID */}
-                <span className="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-1 rounded-md w-fit">
-                  {emp.employeeId}
-                </span>
-
-                {/* Name + Avatar */}
-                <div className="flex items-center gap-3 min-w-0 text-left group/name">
-                  <Avatar name={fullName} empId={emp._id} profilePhoto={emp.profilePhoto} />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-gray-900 truncate transition">
-                      {fullName}
-                    </p>
-                    <p className="text-xs text-gray-400 truncate">{emp.designation || "—"}</p>
-                  </div>
-                </div>
-
-                {/* Email */}
-                <span className="text-sm text-gray-600 truncate">{emp.email}</span>
-
-                {/* Department */}
-                {editingCell?.empId === emp._id && editingCell?.field === "department" ? (
-                  <select
-                    autoFocus
-                    defaultValue={emp.department || ""}
-                    onChange={(e) => handleInlineCommit(emp._id, "department", e.target.value)}
-                    onBlur={() => setEditingCell(null)}
-                    onKeyDown={(e) => e.key === "Escape" && setEditingCell(null)}
-                    className="text-sm border border-indigo-300 rounded-lg px-2 py-1 bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                  >
-                    <option value="">—</option>
-                    {DEPARTMENTS.map((d) => <option key={d} value={d}>{d}</option>)}
-                  </select>
-                ) : (
-                  <button
-                    onClick={() => onInlineUpdate && setEditingCell({ empId: emp._id, field: "department" })}
-                    className={`text-sm text-gray-700 truncate text-left ${onInlineUpdate ? "hover:text-indigo-600 hover:underline cursor-pointer" : ""}`}
-                    title={onInlineUpdate ? "Click to edit" : undefined}
-                  >
-                    {inlineSaving === `${emp._id}-department` ? <Loader2 size={14} className="animate-spin text-indigo-500" /> : (emp.department || "—")}
+              <tr key={emp._id} data-selected={checked}>
+                {canSelect && <td className="wf-check"><input type="checkbox" checked={checked}
+                  aria-label={`Select ${name}`} onChange={() => onToggleSelect(emp._id)} /></td>}
+                <td className="wf-firstName">
+                  <button className="wf-person" onClick={() => onViewDetails(emp)}>
+                    <Avatar name={name} empId={emp._id} profilePhoto={emp.profilePhoto} />
+                    <span><strong>{name}</strong><small>{emp.employeeId}</small></span>
                   </button>
-                )}
-
-                {/* ─── ROLE DISPLAY ─── */}
-                <div className="flex justify-start">
-                  {/* If you want inline role modification, you can switch this to a select identical to the department one above */}
-                  <RoleBadge role={emp.role} />
-                </div>
-
-                {/* Joined Date */}
-                <span className="text-xs text-gray-500">{formatDate(emp.joiningDate)}</span>
-
-                {/* Status */}
-                {editingCell?.empId === emp._id && editingCell?.field === "status" ? (
-                  <select
-                    autoFocus
-                    defaultValue={emp.status}
-                    onChange={(e) => handleInlineCommit(emp._id, "status", e.target.value)}
-                    onBlur={() => setEditingCell(null)}
-                    onKeyDown={(e) => e.key === "Escape" && setEditingCell(null)}
-                    className="text-sm border border-indigo-300 rounded-lg px-2 py-1 bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
-                  >
-                    {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-                  </select>
-                ) : (
-                  <button
-                    onClick={() => onInlineUpdate && setEditingCell({ empId: emp._id, field: "status" })}
-                    className="flex justify-start"
-                    title={onInlineUpdate ? "Click to edit" : undefined}
-                  >
-                    {inlineSaving === `${emp._id}-status` ? <Loader2 size={14} className="animate-spin text-indigo-500" /> : <StatusBadge status={emp.status} />}
-                  </button>
-                )}
-
-                {/* Actions */}
-                <div className="flex items-center justify-start gap-1.5">
-                  {onDocuments && (
-                    <button
-                      onClick={() => onDocuments(emp)}
-                      className="relative flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-indigo-600 bg-indigo-50 hover:bg-indigo-100 transition text-xs font-semibold border border-indigo-100"
-                    >
-                      <Paperclip size={15} />
-                      {emp.documents?.length > 0 && (
-                        <span className="w-4 h-4 bg-indigo-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center">
-                          {emp.documents.length}
-                        </span>
-                      )}
-                    </button>
-                  )}
-
-                  {onViewDetails && (
-                    <button onClick={() => onViewDetails(emp)} className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition" title="View Details">
-                      <Eye size={15} />
-                    </button>
-                  )}
-
-                  {onEdit && (
-                    <button onClick={() => onEdit(emp)} className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-50 transition" title="Edit">
-                      <Pencil size={15} />
-                    </button>
-                  )}
-
-                  {onDelete && (
-                    <button onClick={() => onDelete(emp)} className="p-1.5 rounded-lg text-gray-300 hover:text-red-600 hover:bg-red-50 transition opacity-0 group-hover:opacity-100">
-                      <Trash2 size={15} />
-                    </button>
-                  )}
-                </div>
-              </div>
+                </td>
+                <td className="wf-email">{emp.email}</td>
+                <td className="wf-department">{editable(emp, "department", DEPARTMENTS)}<small>{emp.designation}</small></td>
+                <td className="wf-role-cell"><RoleBadge role={emp.role} /></td>
+                <td className="wf-joiningDate"><span className="wf-prefix">Joined </span>{formatDate(emp.joiningDate)}</td>
+                <td className="wf-status-cell">{editable(emp, "status", STATUSES)}</td>
+                <td className="wf-end"><EmployeeActions employee={emp} {...{onEdit, onDelete, onDocuments, onViewDetails}} /></td>
+              </tr>
             );
           })}
-        </div>
-      </div>
-    </div>
+        </tbody>
+      </table>
+    </>
   );
 };
 

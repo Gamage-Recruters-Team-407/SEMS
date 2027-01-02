@@ -14,6 +14,7 @@ import {
 import { createNotificationForUser } from "./notificationController.js";
 
 const STATUSES = TASK_STATUSES;
+const PRIORITIES = ["Low", "Medium", "High"];
 
 /** GET /api/tasks/capabilities */
 export const getTaskCapabilities = async (req, res) => {
@@ -72,6 +73,28 @@ const validateTaskInput = (
     errors.description = "Description must not exceed 500 characters";
   }
 
+  if (body.priority !== undefined && !PRIORITIES.includes(body.priority)) {
+    errors.priority = "Please select a valid priority";
+  }
+
+  let startDate;
+  if (body.startDate) {
+    startDate = new Date(body.startDate);
+    if (Number.isNaN(startDate.getTime())) {
+      errors.startDate = "Invalid start date";
+      startDate = undefined;
+    }
+  }
+
+  let additionalInstructions;
+  if (body.additionalInstructions !== undefined) {
+    if (typeof body.additionalInstructions !== "string") {
+      errors.additionalInstructions = "Additional instructions must be text";
+    } else {
+      additionalInstructions = body.additionalInstructions.trim();
+    }
+  }
+
   if (requireAssignee && !body.assignedTo) {
     errors.assignedTo = "Please select an employee to assign";
   } else if (
@@ -105,6 +128,9 @@ const validateTaskInput = (
     errors,
     title,
     description,
+    priority: body.priority,
+    startDate,
+    additionalInstructions,
   };
 };
 
@@ -196,7 +222,13 @@ export const createTask = async (req, res) => {
   try {
     const { assignedTo, dueDate, status, priority } = req.body;
 
-    const { errors, title, description } = validateTaskInput(req.body);
+    const {
+      errors,
+      title,
+      description,
+      startDate,
+      additionalInstructions,
+    } = validateTaskInput(req.body);
 
     if (Object.keys(errors).length > 0) {
       return res.status(400).json({
@@ -219,6 +251,9 @@ export const createTask = async (req, res) => {
       assignedTo: assignee.assignedTo,
       assignedToEmail: assignee.assignedToEmail,
       dueDate,
+      startDate: startDate || null,
+      priority: priority || "Medium",
+      additionalInstructions: additionalInstructions || "",
       status: STATUSES.includes(status) ? status : "To Do",
       progress: status === "Completed" ? 100 : 0,
     });
@@ -235,7 +270,7 @@ export const createTask = async (req, res) => {
           employeeName: getEmployeeDisplayName(assignee.employee),
           taskTitle: title,
           dueDate: formatDate(dueDate),
-          priority: priority || "medium",
+          priority: (priority || "Medium").toLowerCase(),
           assignedBy: req.user?.name || "Admin",
         });
       } catch (emailError) {
@@ -270,9 +305,14 @@ export const createTask = async (req, res) => {
 export const updateTask = async (req, res) => {
   try {
     const { status } = req.body;
-    const { errors, title, description } = validateTaskInput(req.body, {
-      allowPastDueDate: true,
-    });
+    const {
+      errors,
+      title,
+      description,
+      startDate,
+      priority,
+      additionalInstructions,
+    } = validateTaskInput(req.body, { allowPastDueDate: true });
 
     if (Object.keys(errors).length > 0) {
       return res.status(400).json({
@@ -291,6 +331,15 @@ export const updateTask = async (req, res) => {
 
     task.title = title;
     task.description = description || undefined;
+    if (Object.prototype.hasOwnProperty.call(req.body, "startDate")) {
+      task.startDate = startDate || null;
+    }
+    if (priority !== undefined) {
+      task.priority = priority;
+    }
+    if (additionalInstructions !== undefined) {
+      task.additionalInstructions = additionalInstructions;
+    }
 
     if (req.body.assignedTo) {
       const assignee = await getAssigneeSnapshot(req.body.assignedTo);
@@ -416,7 +465,7 @@ export const updateTaskProgress = async (req, res) => {
 // Add comment
 export const addTaskComment = async (req, res) => {
   try {
-    const { text, author } = req.body;
+    const { text } = req.body;
 
     if (!text?.trim()) {
       return res.status(400).json({
@@ -434,7 +483,7 @@ export const addTaskComment = async (req, res) => {
 
     task.comments.push({
       text: text.trim(),
-      author: author || req.user?.name || req.user?.role || "HR/Manager",
+      author: req.user?.name || req.user?.email || "User",
     });
 
     await task.save();

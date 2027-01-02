@@ -212,8 +212,13 @@ export const updateIssueStatus = async (req, res) => {
       issue.status = status;
     }
 
-    if (reviewNote) {
-      issue.reviewNote = reviewNote.trim();
+    if (reviewNote !== undefined) {
+      if (typeof reviewNote !== "string") {
+        return res.status(400).json({
+          message: "Review note must be text",
+        });
+      }
+      issue.reviewNote = reviewNote.trim() || null;
     }
 
     if (priority && ["Low", "Medium", "High"].includes(priority)) {

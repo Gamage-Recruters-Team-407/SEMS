@@ -1,33 +1,32 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
-import { RefreshCw, Wifi, WifiOff, Coffee, Utensils, Moon, Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Loader2 } from "lucide-react";
+import { RefreshCw, Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from "lucide-react";
+import { Badge } from "../employee/Portal";
+import { getEmployeeInitials } from "../../utils/employeeProfileDisplay";
 import API from "../../services/api";
 import { usePresence } from "../../context/PresenceContext";
 import { useAuth } from "../../context/AuthContext";
 import { getBreakLabel } from "../../config/breakConfig";
 import BreakCountdown from "../common/BreakCountdown";
-
-const getLocalDateString = () => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
+import { getCompanyDateKey } from "../../utils/companyTime";
 
 const AdminAttendanceTable = () => {
   const [attendanceRecords, setAttendanceRecords] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedDate] = useState(getLocalDateString);
+  const [selectedDate] = useState(getCompanyDateKey);
+  const [attendance, setAttendance] = useState("");
   const [filter, setFilter] = useState("all");
   const [searchTerm, setSearchTerm] = useState("");
   const [error, setError] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(5);
 
-  // Supabase Presence
+  // Department viewers only see the snapshot returned by their authorized endpoint.
   const { presenceMap, wsStatus } = usePresence();
   const { user } = useAuth();
   const canViewLivePresence = user?.role === "Admin" || user?.role === "HR";
+
+  const connected = wsStatus === "connected";
+  const hasStatus = !canViewLivePresence || connected;
 
   // One local tick drives every break countdown on this screen.
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -45,6 +44,7 @@ const AdminAttendanceTable = () => {
   const mergedRecords = useMemo(() => {
     const mapped = attendanceRecords.map((record) => {
       if (!canViewLivePresence) return record;
+      if (!connected) return { ...record, onlineStatus: null, breakType: null, breakStartedAt: null };
       const presence =
         presenceMap.get(String(record.employeeId || '')) ||
         (record.userId && presenceMap.get(String(record.userId))) ||
@@ -71,7 +71,7 @@ const AdminAttendanceTable = () => {
 
     const rank = (r) => (r.breakType ? 0 : r.onlineStatus === 'Online' ? 1 : 2);
     return mapped.sort((a, b) => rank(a) - rank(b));
-  }, [attendanceRecords, presenceMap, canViewLivePresence]);
+  }, [attendanceRecords, presenceMap, canViewLivePresence, connected]);
 
   // ─── FETCH ATTENDANCE RECORDS ────────────────────────────────────────────
   const fetchAttendanceRecords = useCallback(async (showSpinner = true) => {
@@ -79,8 +79,6 @@ const AdminAttendanceTable = () => {
     setError(null);
 
     try {
-      console.log('📡 Fetching admin summary for date:', selectedDate);
-
       const response = await API.get(`/attendance/admin/summary?date=${selectedDate}`);
 
       // Extract data from response
@@ -94,7 +92,6 @@ const AdminAttendanceTable = () => {
         setError('Received invalid data format from server');
       }
 
-      console.log(`✅ Loaded ${data.length} attendance records`);
 
     } catch (error) {
       console.error("Failed to fetch attendance records:", error);
@@ -132,414 +129,148 @@ const AdminAttendanceTable = () => {
   }, [fetchAttendanceRecords]);
 
   // ─── BREAK HELPERS ────────────────────────────────────────────────────────
-  const isOnBreakfast = (r) => r?.onlineStatus === "Breakfast" || r?.breakType === "breakfast";
-  const isOnLunch = (r) => r?.onlineStatus === "Lunch" || r?.breakType === "lunch";
-  const isOnTea = (r) => r?.onlineStatus === "Tea Time" || r?.onlineStatus === "Tea" || r?.breakType === "tea";
-  const isOnAnyBreak = (r) => isOnBreakfast(r) || isOnLunch(r) || isOnTea(r);
+  const connection = !canViewLivePresence ? "Department snapshot"
+    : connected ? "Live updates"
+      : wsStatus === "connecting" ? "Connecting"
+        : wsStatus === "reconnecting" ? "Reconnecting"
+          : wsStatus === "unavailable" ? "Live presence unavailable"
+            : "Live presence unavailable";
+  const presenceKey = row => row.breakType || ({
+    Breakfast: "breakfast", Lunch: "lunch", Tea: "tea", "Tea Time": "tea", Online: "online",
+  }[row.onlineStatus] || "offline");
 
-  // ─── GET STATUS BADGE ─────────────────────────────────────────────────────
-  const getStatusBadge = (status, onlineStatus, breakType, isChecking = false) => {
-    if (isChecking) {
-      return {
-        label: 'Checking...',
-        className: 'bg-indigo-50 text-indigo-500 border border-indigo-200',
-        icon: <Loader2 size={12} className="text-indigo-400 animate-spin" />
-      };
-    }
-    if (breakType || ['Breakfast', 'Lunch', 'Tea Time', 'Tea'].includes(onlineStatus)) {
-      return {
-        label: 'On break',
-        className: 'bg-amber-50 text-amber-700 border border-amber-200',
-        icon: <Coffee size={12} className="text-amber-500" />
-      };
-    }
-    if (onlineStatus === 'Online') {
-      return {
-        label: 'Online',
-        className: 'bg-emerald-100 text-emerald-700 border border-emerald-200',
-        icon: <Wifi size={12} className="text-emerald-500" />
-      };
-    }
-    return {
-      label: 'Offline',
-      className: 'bg-gray-100 text-gray-600 border border-gray-200',
-      icon: <WifiOff size={12} className="text-gray-400" />
-    };
-  };
+  const filters = [
+    ["all", "All"], ["online", "Online"], ["breakfast", "Breakfast"],
+    ["lunch", "Lunch"], ["tea", "Tea time"], ["offline", "Offline"],
+  ];
+  const selected = hasStatus ? filter : "all";
+  const term = searchTerm.trim().toLowerCase();
+  const filtered = mergedRecords.filter(row => {
+    if (selected !== "all" && presenceKey(row) !== selected) return false;
+    if (attendance && row.status !== attendance) return false;
+    return [row.employeeName || row.name, row.employeeId, row.department]
+      .some(value => String(value || "").toLowerCase().includes(term));
+  });
+  const totalPages = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
+  const page = Math.min(currentPage, totalPages);
+  const start = (page - 1) * rowsPerPage;
+  const rows = filtered.slice(start, start + rowsPerPage);
+  const statuses = [...new Set(mergedRecords.map(row => row.status).filter(Boolean))].sort();
+  const pages = [
+    ["First page", ChevronsLeft, 1, page === 1],
+    ["Previous page", ChevronLeft, page - 1, page === 1],
+    ["Next page", ChevronRight, page + 1, page === totalPages],
+    ["Last page", ChevronsRight, totalPages, page === totalPages],
+  ];
 
-  // ─── GET ATTENDANCE STATUS COLOR ─────────────────────────────────────────
-  const getAttendanceStatusColor = (status) => {
-    const colors = {
-      "Present": "bg-green-100 text-green-700 border border-green-200",
-      "Late": "bg-amber-100 text-amber-700 border border-amber-200",
-      "Absent": "bg-gray-100 text-gray-600 border border-gray-200",
-      "Half-Day": "bg-orange-100 text-orange-700 border border-orange-200",
-      "Not Marked": "bg-gray-50 text-gray-400 border border-gray-200"
-    };
-    return colors[status] || "bg-gray-100 text-gray-600";
-  };
-
-  // ─── FILTER RECORDS ──────────────────────────────────────────────────────
-  const getFilteredRecords = () => {
-    let records = mergedRecords;
-
-    // Apply status filter
-    if (filter !== "all") {
-      if (filter === "online") {
-        records = records.filter(r => r.onlineStatus === "Online" && !isOnAnyBreak(r));
-      } else if (filter === "breakfast") {
-        records = records.filter(r => isOnBreakfast(r));
-      } else if (filter === "lunch") {
-        records = records.filter(r => isOnLunch(r));
-      } else if (filter === "tea") {
-        records = records.filter(r => isOnTea(r));
-      } else if (filter === "offline") {
-        records = records.filter(r => (r.onlineStatus === "Offline" || !r.onlineStatus) && !isOnAnyBreak(r));
-      }
-    }
-
-    // Apply search filter
-    if (searchTerm.trim()) {
-      const term = searchTerm.trim().toLowerCase();
-      records = records.filter(r =>
-        (r.employeeName || r.name || "").toLowerCase().includes(term) ||
-        r.employeeId?.toLowerCase().includes(term) ||
-        r.department?.toLowerCase().includes(term)
-      );
-    }
-
-    return records;
-  };
-
-  const filteredRecords = getFilteredRecords();
-  const totalPages = Math.ceil(filteredRecords.length / rowsPerPage);
-  const paginatedRecords = filteredRecords.slice(
-    (currentPage - 1) * rowsPerPage,
-    currentPage * rowsPerPage
-  );
-
-  // ─── STATS ──────────────────────────────────────────────────────────────
-  const stats = {
-    total: mergedRecords.length,
-    online: mergedRecords.filter(r => r.onlineStatus === "Online" && !isOnAnyBreak(r)).length,
-    breakfast: mergedRecords.filter(r => isOnBreakfast(r)).length,
-    lunch: mergedRecords.filter(r => isOnLunch(r)).length,
-    tea: mergedRecords.filter(r => isOnTea(r)).length,
-    offline: mergedRecords.filter(r => (r.onlineStatus === "Offline" || !r.onlineStatus) && !isOnAnyBreak(r)).length,
-  };
-
-  // ─── RENDER ──────────────────────────────────────────────────────────────
-  if (loading && attendanceRecords.length === 0) {
-    return (
-      <div className="flex justify-center items-center py-20">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
-        <span className="ml-3 text-gray-600 text-sm">Loading attendance records...</span>
-      </div>
-    );
-  }
-
-  if (error && attendanceRecords.length === 0) {
-    return (
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8">
-        <div className="text-center">
-          <div className="text-red-500 text-4xl mb-4">⚠️</div>
-          <h3 className="text-lg font-semibold text-gray-800 mb-2">Unable to Load Data</h3>
-          <p className="text-gray-500 text-sm">{error}</p>
-          <button
-            onClick={fetchAttendanceRecords}
-            className="mt-4 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm"
-          >
-            Retry
+  return (
+    <section className="ep-panel admin-team" aria-busy={loading}>
+      <div className="ep-row">
+        <h2>{canViewLivePresence ? "Workforce overview" : "Department attendance"}</h2>
+        <div className="ep-tools">
+          <span className="admin-connection" role="status"
+            data-state={canViewLivePresence ? wsStatus : "snapshot"}>{connection}</span>
+          <button className="ep-btn" aria-label="Refresh attendance" title="Refresh attendance"
+            onClick={() => fetchAttendanceRecords()} disabled={loading}>
+            <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
           </button>
         </div>
       </div>
-    );
-  }
 
-  return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-      {/* ─── HEADER ───────────────────────────────────────────────────────── */}
-      <div className="p-4 border-b border-gray-100 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h3 className="font-semibold text-gray-800">
-              {canViewLivePresence ? "Attendance Summary" : "Department Attendance"}
-            </h3>
-            {!canViewLivePresence && (
-              <span className="text-xs text-gray-400">
-                Department-scoped database status snapshot
-              </span>
-            )}
-            {canViewLivePresence && wsStatus === 'connected' && (
-              <span className="text-xs text-emerald-600 flex items-center gap-1 mt-0.5">
-                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Live · Supabase Presence
-              </span>
-            )}
-            {canViewLivePresence && wsStatus === 'reconnecting' && (
-              <span className="text-xs text-amber-500 flex items-center gap-1 mt-0.5">
-                <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                Reconnecting…
-              </span>
-            )}
-            {canViewLivePresence && wsStatus === 'disconnected' && (
-              <span className="text-xs text-gray-400 flex items-center gap-1 mt-0.5">
-                <span className="inline-block w-1.5 h-1.5 rounded-full bg-gray-400" />
-                Offline mode
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3 flex-wrap">
-            <button
-              onClick={fetchAttendanceRecords}
-              className="p-2 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"
-              title="Refresh"
-              disabled={loading}
-            >
-              <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+      <div className="admin-filter-bar" role="group" aria-label="Filter by presence">
+        {filters.map(([key, label]) => {
+          const available = key === "all" || hasStatus;
+          const count = key === "all" ? mergedRecords.length
+            : mergedRecords.filter(row => presenceKey(row) === key).length;
+          return (
+            <button key={key} type="button" aria-pressed={selected === key}
+              disabled={!available} onClick={() => { setFilter(key); resetToFirstPage(); }}>
+              {label} <span>{available && !error && (!loading || count) ? count : "—"}</span>
             </button>
-          </div>
-        </div>
+          );
+        })}
+      </div>
+      <div className="admin-search">
+        <label>
+          <Search size={16} aria-hidden="true" />
+          <input className="ep-field" type="search" placeholder="Search name, ID or department"
+            aria-label="Search name, ID or department" value={searchTerm}
+            onChange={event => { setSearchTerm(event.target.value); resetToFirstPage(); }} />
+        </label>
+        <select className="ep-field" value={attendance} aria-label="Filter daily attendance"
+          onChange={event => { setAttendance(event.target.value); resetToFirstPage(); }}>
+          <option value="">All attendance</option>
+          {statuses.map(status => <option key={status}>{status}</option>)}
+        </select>
+      </div>
 
-        {/* ─── STATS ROW ──────────────────────────────────────────────────── */}
-        {mergedRecords.length > 0 && (
-          <div className="flex flex-wrap gap-3">
-            <span className="text-xs text-gray-500 font-medium">Status:</span>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => {
-                  setFilter("all");
-                  resetToFirstPage();
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${filter === "all"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                  }`}
-              >
-                All ({stats.total})
-              </button>
-              <button
-                onClick={() => {
-                  setFilter("online");
-                  resetToFirstPage();
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1 ${filter === "online"
-                  ? "bg-emerald-600 text-white"
-                  : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                  }`}
-              >
-                <Wifi size={12} /> Online ({stats.online})
-              </button>
-              <button
-                onClick={() => {
-                  setFilter("breakfast");
-                  resetToFirstPage();
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1 ${filter === "breakfast"
-                  ? "bg-amber-600 text-white"
-                  : "bg-amber-50 text-amber-700 hover:bg-amber-100"
-                  }`}
-              >
-                <Coffee size={12} /> Breakfast ({stats.breakfast})
-              </button>
-              <button
-                onClick={() => {
-                  setFilter("lunch");
-                  resetToFirstPage();
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1 ${filter === "lunch"
-                  ? "bg-orange-600 text-white"
-                  : "bg-orange-50 text-orange-700 hover:bg-orange-100"
-                  }`}
-              >
-                <Utensils size={12} /> Lunch ({stats.lunch})
-              </button>
-              <button
-                onClick={() => {
-                  setFilter("tea");
-                  resetToFirstPage();
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1 ${filter === "tea"
-                  ? "bg-blue-600 text-white"
-                  : "bg-blue-50 text-blue-700 hover:bg-blue-100"
-                  }`}
-              >
-                <Moon size={12} /> Tea ({stats.tea})
-              </button>
-              <button
-                onClick={() => {
-                  setFilter("offline");
-                  resetToFirstPage();
-                }}
-                className={`px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1 ${filter === "offline"
-                  ? "bg-gray-600 text-white"
-                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                  }`}
-              >
-                <WifiOff size={12} /> Offline ({stats.offline})
-              </button>
+      {error ? <p className="ep-empty" role="alert">{error}</p> : !rows.length ? (
+        <div className="ep-empty">
+          {loading ? "Loading attendance…" : mergedRecords.length ? "No matching employees" : "No attendance records for today"}
+          {!loading && (term || attendance || selected !== "all") && (
+            <button className="ep-btn" onClick={() => {
+              setSearchTerm(""); setAttendance(""); setFilter("all"); resetToFirstPage();
+            }}>Clear filters</button>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="admin-roster">
+            <table aria-label="Today's attendance and workforce presence">
+              <thead>
+                <tr><th>Employee</th><th>Department</th><th>Attendance today</th>
+                  <th>{canViewLivePresence ? "Live presence" : "Last status"}</th></tr>
+              </thead>
+              <tbody>
+                {rows.map(row => {
+                  const name = row.employeeName || row.name || "Unknown";
+                  const status = row.breakType ? getBreakLabel(row.breakType) : row.onlineStatus || "Offline";
+                  return (
+                    <tr key={row._id || row.employeeId}>
+                      <td>
+                        <div className="admin-person">
+                          <span aria-hidden="true">{getEmployeeInitials(name)}</span>
+                          <div><strong>{name}</strong><small>{row.employeeId || "No ID"}</small></div>
+                        </div>
+                      </td>
+                      <td>{row.department || "—"}</td>
+                      <td data-label="Attendance today"><Badge status={row.status || "Absent"} /></td>
+                      <td data-label={canViewLivePresence ? "Live presence" : "Last status"}>
+                        {hasStatus ? (
+                          <div className="admin-live" data-state={presenceKey(row)}>
+                            <span>{status}</span>
+                            {row.breakType && row.breakStartedAt && (
+                              <BreakCountdown breakType={row.breakType} breakStartedAt={row.breakStartedAt} nowMs={nowMs} />
+                            )}
+                          </div>
+                        ) : <span className="ep-sub">{connection}</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="ep-row admin-pages">
+            <label>Rows
+              <select aria-label="Rows per page" className="ep-field" value={rowsPerPage}
+                onChange={event => { setRowsPerPage(Number(event.target.value)); resetToFirstPage(); }}>
+                {[5, 10, 25].map(size => <option key={size}>{size}</option>)}
+              </select>
+            </label>
+            <span>{start + 1}–{start + rows.length} of {filtered.length}</span>
+            <div className="ep-tools">
+              {pages.map(([label, Icon, target, disabled]) => (
+                <button key={label} type="button" title={label} aria-label={label} disabled={disabled}
+                  className="ep-btn" onClick={() => setCurrentPage(target)}>
+                  <Icon size={16} />
+                </button>
+              ))}
             </div>
           </div>
-        )}
-
-        {/* ─── SEARCH ────────────────────────────────────────────────────── */}
-        <div className="relative">
-          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input
-            type="text"
-            placeholder="Search by employee name..."
-            value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value);
-              resetToFirstPage();
-            }}
-            className="w-full pl-9 pr-4 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          />
-        </div>
-      </div>
-
-      {/* ─── TABLE ────────────────────────────────────────────────────────── */}
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Employee</th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Department</th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Attendance</th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Status</th>
-              <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Break</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {paginatedRecords.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="px-4 py-12 text-center text-gray-400 text-sm">
-                  {loading ? 'Loading...' : 'No attendance records found for this date'}
-                </td>
-              </tr>
-            ) : (
-              paginatedRecords.map((record) => {
-                const statusBadge = getStatusBadge(
-                  record.status,
-                  record.onlineStatus,
-                  record.breakType,
-                  loading  // show Checking... while fetching
-                );
-                const attendanceStatusColor = getAttendanceStatusColor(record.status);
-                const breakLabel = record.breakType
-                  ? getBreakLabel(record.breakType)
-                  : '—';
-
-                return (
-                  <tr key={record._id || record.employeeId} className="hover:bg-gray-50/50 transition-colors">
-                    <td className="px-4 py-3">
-                      <div>
-                        <p className="font-medium text-gray-800 text-sm">{record.employeeName || record.name || "Unknown"}</p>
-                        <p className="text-xs text-gray-400">{record.employeeId || "N/A"}</p>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">{record.department || "—"}</td>
-                    <td className="px-4 py-3">
-                      <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${attendanceStatusColor}`}>
-                        {record.status || "Absent"}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${statusBadge.className}`}>
-                        {statusBadge.icon}
-                        {statusBadge.label}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">
-                      {record.breakType && record.breakStartedAt ? (
-                        <div className="flex flex-col gap-0.5">
-                          <span className="text-xs font-medium text-gray-600">{breakLabel}</span>
-                          <BreakCountdown
-                            breakType={record.breakType}
-                            breakStartedAt={record.breakStartedAt}
-                            nowMs={nowMs}
-                          />
-                        </div>
-                      ) : (
-                        breakLabel
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
-      {/* ─── PAGINATION CONTROLS ────────────────────────────────────────── */}
-      {filteredRecords.length > 0 && (
-        <div className="px-4 py-3 bg-gray-50 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-sm text-gray-600">
-          <div className="flex items-center gap-2">
-            <span>Show</span>
-            <select
-              value={rowsPerPage}
-              onChange={(e) => {
-                setRowsPerPage(Number(e.target.value));
-                setCurrentPage(1);
-              }}
-              className="px-2 py-1 border border-gray-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white"
-            >
-              <option value={5}>5</option>
-              <option value={10}>10</option>
-              <option value={25}>25</option>
-            </select>
-            <span>entries</span>
-          </div>
-
-          <div>
-            Showing <span className="font-semibold text-gray-800">{Math.min(filteredRecords.length, (currentPage - 1) * rowsPerPage + 1)}</span> to{" "}
-            <span className="font-semibold text-gray-800">{Math.min(filteredRecords.length, currentPage * rowsPerPage)}</span> of{" "}
-            <span className="font-semibold text-gray-800">{filteredRecords.length}</span> entries
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              onClick={() => setCurrentPage(1)}
-              disabled={currentPage === 1}
-              className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              title="First Page"
-            >
-              <ChevronsLeft size={16} />
-            </button>
-            <button
-              onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-              disabled={currentPage === 1}
-              className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              title="Previous Page"
-            >
-              <ChevronLeft size={16} />
-            </button>
-
-            <span className="px-3 py-1 font-medium text-gray-700">
-              Page {currentPage} of {totalPages || 1}
-            </span>
-
-            <button
-              onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-              disabled={currentPage === totalPages || totalPages === 0}
-              className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              title="Next Page"
-            >
-              <ChevronRight size={16} />
-            </button>
-            <button
-              onClick={() => setCurrentPage(totalPages)}
-              disabled={currentPage === totalPages || totalPages === 0}
-              className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-              title="Last Page"
-            >
-              <ChevronsRight size={16} />
-            </button>
-          </div>
-        </div>
+        </>
       )}
-    </div>
+    </section>
   );
 };
 

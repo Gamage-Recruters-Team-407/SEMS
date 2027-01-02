@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import API from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { AlertCircle, X, FileText, ChevronDown, ChevronUp, Clock, AlertTriangle, CheckCircle } from "lucide-react";
@@ -38,9 +38,9 @@ const IssueReportButton = () => {
 
   // Fetch issues when expanded
   useEffect(() => {
-    if (expanded) {
-      fetchIssues();
-    }
+    if (!expanded) return;
+    const timer = setTimeout(fetchIssues, 0);
+    return () => clearTimeout(timer);
   }, [expanded, fetchIssues]);
 
   const handleChange = (e) => {
@@ -164,13 +164,13 @@ const IssueReportButton = () => {
 
   return (
     <>
-      <div className="mt-8 bg-white rounded-xl border shadow-sm p-6">
-        <div className="flex justify-between items-center mb-4">
+      <div className="issue-panel bg-white rounded-xl border shadow-sm p-6">
+        <div className="flex flex-wrap gap-3 justify-between items-center">
           <div className="flex items-center gap-3 flex-1">
             <AlertCircle size={24} className="text-amber-600" />
             <div>
-              <h3 className="text-lg font-bold text-gray-800">Report Issues</h3>
-              <p className="text-sm text-gray-500">Report any issues you encounter</p>
+              <h3 className="text-lg font-bold text-gray-800">Issues</h3>
+
             </div>
           </div>
           <div className="flex gap-3">
@@ -192,7 +192,7 @@ const IssueReportButton = () => {
               onClick={() => setShowModal(true)}
               className="bg-amber-600 hover:bg-amber-700 text-white px-4 py-2 rounded-lg font-medium transition"
             >
-              + Report Issue
+              Report issue
             </button>
           </div>
         </div>

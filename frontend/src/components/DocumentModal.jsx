@@ -1,3 +1,4 @@
+import EmployeeDialog from "./EmployeeDialog";
 import { useState, useRef, useCallback } from "react";
 import {
   X,
@@ -24,10 +25,10 @@ const formatBytes = (bytes = 0) => {
 
 const formatDate = (dateStr) => {
   if (!dateStr) return "—";
-  return new Date(dateStr).toLocaleDateString("en-US", {
+  return new Date(dateStr).toLocaleDateString("en-GB", {
     year: "numeric",
     month: "short",
-    day: "numeric",
+    day: "2-digit",
   });
 };
 
@@ -51,12 +52,13 @@ const MAX_SIZE_MB = 5;
  *   employee    { _id, firstName, lastName, documents: [] }
  *   onUpdate    fn(updatedEmployee) — called after any upload / delete
  */
-const DocumentModal = ({ isOpen, onClose, employee, onUpdate }) => {
+const DocumentModal = ({ management = false, isOpen, onClose, employee, onUpdate }) => {
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [uploadError, setUploadError] = useState("");
   const [uploadSuccess, setUploadSuccess] = useState("");
+  const [pendingDocument, setPendingDocument] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -119,6 +121,8 @@ const handleDrop = useCallback(
 
   const handleDelete = async (docId) => {
     setDeletingId(docId);
+    setUploadError("");
+    setUploadSuccess("");
     try {
       const result = await deleteDocument(employee._id, docId);
       if (onUpdate) onUpdate(result.data, "delete");
@@ -128,15 +132,12 @@ const handleDrop = useCallback(
       );
     } finally {
       setDeletingId(null);
+      setPendingDocument(null);
     }
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: "rgba(0,0,0,0.5)", backdropFilter: "blur(4px)" }}
-      onClick={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <EmployeeDialog management={management} title="Employee documents" busy={uploading || !!deletingId} onClose={onClose}>
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-xl flex flex-col overflow-hidden max-h-[90vh]">
         {/* ── Header ────────────────────────────────────────────────────── */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100">
@@ -150,7 +151,7 @@ const handleDrop = useCallback(
             </p>
           </div>
           <button
-            onClick={onClose}
+            aria-label="Close" onClick={onClose}
             className="p-2 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition"
           >
             <X size={20} />
@@ -161,11 +162,19 @@ const handleDrop = useCallback(
         <div className="flex-1 overflow-y-auto px-6 py-5 flex flex-col gap-5">
           {/* Upload zone */}
           <div
+            role="button" tabIndex={uploading ? -1 : 0}
+            aria-disabled={uploading} aria-label="Choose a document to upload"
+            onKeyDown={event => {
+              if (!uploading && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
             onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
             onClick={() => !uploading && fileInputRef.current?.click()}
-            className={`relative border-2 border-dashed rounded-xl p-8 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all ${
+            className={`relative border-2 border-dashed rounded-xl p-5 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all ${
               dragging
                 ? "border-indigo-500 bg-indigo-50 scale-[1.01]"
                 : "border-gray-200 bg-gray-50 hover:border-indigo-400 hover:bg-indigo-50/40"
@@ -273,7 +282,20 @@ const handleDrop = useCallback(
                     <button
                       onClick={async () => {
                         try {
-                          const res = await fetch(`${import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL?.replace("/api", "") || ""}/${doc.path}`);
+                          // Multer returns a disk path. Only request the stored filename on the uploads route.
+                          const filename = doc.path.split(/[\\/]/).pop();
+                          if (!filename || filename === "." || filename === "..") {
+                            setUploadError("Missing document filename.");
+                            return;
+                          }
+                          const base = import.meta.env.VITE_BACKEND_URL ||
+                            import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, "") ||
+                            (import.meta.env.DEV ? "http://localhost:5000" : "");
+                          const res = await fetch(`${base}/uploads/${encodeURIComponent(filename)}`);
+                          if (!res.ok || res.headers.get("content-type")?.includes("text/html")) {
+                            setUploadError("Document could not be downloaded.");
+                            return;
+                          }
                           const blob = await res.blob();
                           const url = URL.createObjectURL(blob);
                           const a = document.createElement("a");
@@ -284,7 +306,7 @@ const handleDrop = useCallback(
                           a.remove();
                           URL.revokeObjectURL(url);
                         } catch {
-                          window.open(`${import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL?.replace("/api", "") || ""}/${doc.path}`, "_blank");
+                          setUploadError("Document could not be downloaded.");
                         }
                       }}
                       className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-100 transition"
@@ -295,7 +317,7 @@ const handleDrop = useCallback(
 
                     {/* Delete */}
                     <button
-                      onClick={() => handleDelete(doc._id)}
+                      onClick={() => management ? setPendingDocument(doc) : handleDelete(doc._id)}
                       disabled={deletingId === doc._id}
                       className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-100 transition disabled:opacity-50"
                       title="Delete document"
@@ -323,7 +345,20 @@ const handleDrop = useCallback(
           </button>
         </div>
       </div>
-    </div>
+      {pendingDocument && (
+        <EmployeeDialog title="Delete document" busy={!!deletingId} onClose={() => setPendingDocument(null)}>
+          <div className="bg-white max-w-sm p-6">
+            <h2 className="font-semibold">Delete document?</h2>
+            <p className="text-sm mt-2 mb-5">Remove {pendingDocument.name} permanently?</p>
+            <div className="flex justify-end gap-3">
+              <button disabled={!!deletingId} onClick={() => setPendingDocument(null)}>Cancel</button>
+              <button disabled={!!deletingId} className="bg-red-700 text-white px-4 py-2 rounded-lg"
+                onClick={() => handleDelete(pendingDocument._id)}>{deletingId ? "Deleting…" : "Delete"}</button>
+            </div>
+          </div>
+        </EmployeeDialog>
+      )}
+    </EmployeeDialog>
   );
 };
 

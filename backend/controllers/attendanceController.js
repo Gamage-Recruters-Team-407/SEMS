@@ -2,6 +2,15 @@ import Attendance from '../models/Attendance.js';
 import Employee from '../models/Employee.js';
 import User from '../models/User.js';
 import {
+  WORKING_HOURS,
+  getCompanyDateKey,
+  getCompanyDateTimeInstant,
+  getCompanyMinutes,
+  getCompanySeconds,
+  getCompanyTimeString,
+  getServerNow,
+} from '../config/workingHours.js';
+import {
   findAttendanceEmployeeForUser,
   getAttendanceAccess,
   getDepartmentAttendanceFilter,
@@ -31,8 +40,6 @@ const BREAK_CONFIG = {
     duration: 15
   }
 };
-
-const BREAK_TIMEZONE = process.env.BREAK_TIMEZONE || process.env.APP_TIMEZONE || 'Asia/Colombo';
 
 /**
  * @desc Record logout time / Mark employee as inactive (Auto logout)
@@ -76,61 +83,30 @@ export const recordLogout = async (req, res) => {
 };
 
 // ─── HELPER FUNCTIONS ──────────────────────────────────────────────────────
-const getZonedHourMinute = (date = new Date(), timeZone = BREAK_TIMEZONE) => {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit'
-  }).formatToParts(date);
-
-  const hourPart = parts.find((p) => p.type === 'hour')?.value || '00';
-  const minutePart = parts.find((p) => p.type === 'minute')?.value || '00';
-
-  return {
-    hours: Number(hourPart),
-    minutes: Number(minutePart)
-  };
-};
-
-const getZonedDateString = (date = new Date(), timeZone = BREAK_TIMEZONE) => {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).format(date);
-};
-
-const getMinutesSinceMidnight = (date = new Date()) => {
-  const { hours, minutes } = getZonedHourMinute(date);
-  return hours * 60 + minutes;
-};
-
-const isBreakAvailable = (breakType, now = new Date()) => {
+const isBreakAvailable = (breakType, now = getServerNow()) => {
   const config = BREAK_CONFIG[breakType];
   if (!config) return false;
 
-  const currentMinutes = getMinutesSinceMidnight(now);
+  const currentMinutes = getCompanyMinutes(now);
   const startMinutes = config.start.hours * 60 + config.start.minutes;
   const endMinutes = config.end.hours * 60 + config.end.minutes;
 
   return currentMinutes >= startMinutes && currentMinutes <= endMinutes;
 };
 
-const calculateRemainingBreakTime = (breakType, now = new Date()) => {
+const calculateRemainingBreakTime = (breakType, now = getServerNow()) => {
   const config = BREAK_CONFIG[breakType];
   if (!config) return 0;
 
-  const currentMinutes = getMinutesSinceMidnight(now);
+  const currentMinutes = getCompanyMinutes(now);
   const endMinutes = config.end.hours * 60 + config.end.minutes;
   const remainingUntilEnd = Math.max(0, endMinutes - currentMinutes);
 
   return Math.min(config.duration, remainingUntilEnd);
 };
 
-const getCurrentBreakType = (now = new Date()) => {
-  const currentMinutes = getMinutesSinceMidnight(now);
+const getCurrentBreakType = (now = getServerNow()) => {
+  const currentMinutes = getCompanyMinutes(now);
 
   for (const [type, config] of Object.entries(BREAK_CONFIG)) {
     const startMinutes = config.start.hours * 60 + config.start.minutes;
@@ -142,15 +118,6 @@ const getCurrentBreakType = (now = new Date()) => {
   }
 
   return null;
-};
-
-const getCurrentTimeString = () => {
-  return new Date().toLocaleTimeString('en-GB', {
-    timeZone: BREAK_TIMEZONE,
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit'
-  });
 };
 
 const requireAttendanceEmployee = async (req, res) => {
@@ -192,7 +159,8 @@ export const getTodayAttendance = async (req, res) => {
   try {
     const employee = await requireAttendanceEmployee(req, res);
     if (!employee) return;
-    const today = getZonedDateString();
+    const now = getServerNow();
+    const today = getCompanyDateKey(now);
 
     let attendance = await Attendance.findOne({
       employee: employee._id,
@@ -202,6 +170,7 @@ export const getTodayAttendance = async (req, res) => {
     if (!attendance) {
       return res.status(200).json({
         success: true,
+        serverTime: now.toISOString(),
         data: {
           employee: employee._id,
           date: today,
@@ -221,6 +190,7 @@ export const getTodayAttendance = async (req, res) => {
 
     res.status(200).json({
       success: true,
+      serverTime: now.toISOString(),
       data: attendance
     });
   } catch (error) {
@@ -272,37 +242,61 @@ export const checkIn = async (req, res) => {
   try {
     const employee = await requireAttendanceEmployee(req, res);
     if (!employee) return;
-    const today = getZonedDateString();
+    const now = getServerNow();
+    const today = getCompanyDateKey(now);
+    const seconds = getCompanySeconds(now);
 
-    let attendance = await Attendance.findOne({
-      employee: employee._id,
-      date: today
-    });
+    if (seconds < WORKING_HOURS.checkInStartMinutes * 60) {
+      return res.status(403).json({
+        success: false,
+        code: 'CHECK_IN_TOO_EARLY',
+        message: 'Attendance check-in starts at 8:30 AM Sri Lanka time.',
+      });
+    }
+    if (seconds >= WORKING_HOURS.workEndMinutes * 60) {
+      return res.status(403).json({
+        success: false,
+        code: 'CHECK_IN_CLOSED',
+        message: 'Attendance check-in has ended at 5:30 PM Sri Lanka time.',
+      });
+    }
 
-    if (!attendance) {
-      attendance = new Attendance({
+    const status =
+      seconds <= WORKING_HOURS.onTimeDeadlineMinutes * 60 ? 'Present' : 'Late';
+    const time = getCompanyTimeString(now);
+    const attendance = await Attendance.findOneAndUpdate(
+      {
         employee: employee._id,
         date: today,
-        location: 'Office'
-      });
-    }
+        checkInTime: null,
+      },
+      {
+        $setOnInsert: {
+          employee: employee._id,
+          date: today,
+          location: 'Office',
+        },
+        $set: {
+          checkInTime: time,
+          checkInAt: now,
+          status,
+          arrivalStatus: status,
+          onlineStatus: 'Online',
+          sessionState: 'Active',
+        },
+      },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+    );
 
-    if (attendance.checkInTime) {
-      return res.status(400).json({
+    // The unique compound index and null-check make concurrent requests converge
+    // on one record. A second winner receives the existing record here.
+    if (!attendance.checkInTime) {
+      return res.status(409).json({
         success: false,
-        message: 'Already checked in today'
+        code: 'CHECK_IN_CONFLICT',
+        message: 'Attendance could not be marked safely.',
       });
     }
-
-    const now = new Date();
-    const minutes = getMinutesSinceMidnight(now);
-    const onTime = minutes <= 570; // 9:30 AM cutoff; check-ins before 8:30 AM are considered on-time (Present)
-
-    attendance.checkInTime = getCurrentTimeString();
-    attendance.status = onTime ? 'Present' : 'Late';
-    attendance.onlineStatus = 'Online';
-
-    await attendance.save();
     await attendance.populate('employee', 'firstName lastName employeeId');
 
     res.status(200).json({
@@ -311,7 +305,31 @@ export const checkIn = async (req, res) => {
       data: attendance
     });
   } catch (error) {
-    console.error('Check-in error:', error);
+    if (error?.code !== 11000) {
+      console.error('Check-in error:', error);
+    }
+    if (error?.code === 11000) {
+      try {
+        const employee = await requireAttendanceEmployee(req, res);
+        if (employee) {
+          const existing = await Attendance.findOne({
+            employee: employee._id,
+            date: getCompanyDateKey(getServerNow()),
+            checkInTime: { $ne: null },
+          });
+          if (existing) {
+            await existing.populate('employee', 'firstName lastName employeeId');
+            return res.status(200).json({
+              success: true,
+              message: 'Attendance was already marked successfully.',
+              data: existing,
+            });
+          }
+        }
+      } catch (lookupError) {
+        console.error('Concurrent check-in lookup failed:', lookupError);
+      }
+    }
     res.status(500).json({
       success: false,
       message: 'Failed to check in',
@@ -325,46 +343,94 @@ export const checkOut = async (req, res) => {
   try {
     const employee = await requireAttendanceEmployee(req, res);
     if (!employee) return;
-    const today = getZonedDateString();
+    const now = getServerNow();
+    const today = getCompanyDateKey(now);
+    const seconds = getCompanySeconds(now);
 
-    let attendance = await Attendance.findOne({
+    const existing = await Attendance.findOne({
       employee: employee._id,
-      date: today
+      date: today,
+      checkInTime: { $ne: null },
+      checkOutTime: null,
     });
-
-    if (!attendance) {
-      attendance = await Attendance.findOne({
-        employee: employee._id,
-        checkInTime: { $ne: null }
-      }).sort({ date: -1 });
+    if (!existing) {
+      return res.status(404).json({
+        success: false,
+        message: 'No active checked-in attendance session found.',
+      });
     }
+
+    const scheduled = seconds >= WORKING_HOURS.workEndMinutes * 60;
+    const update = {
+      $set: {
+        checkOutTime: scheduled ? '17:30' : getCompanyTimeString(now),
+        checkOutAt: scheduled
+          ? getCompanyDateTimeInstant(today, '17:30')
+          : now,
+        onlineStatus: 'Offline',
+        breakType: null,
+        breakStartTime: null,
+        breakRemainingSeconds: 0,
+        sessionState: 'Checked out',
+        checkoutType: scheduled ? 'Scheduled' : 'Manual-Early',
+        workingHours: existing.checkInAt
+          ? Math.max(
+              0,
+              (scheduled
+                ? getCompanyDateTimeInstant(today, '17:30').getTime()
+                : now.getTime()) - existing.checkInAt.getTime()
+            ) / 3600000
+          : 0,
+      },
+    };
+    if (!scheduled) update.$set.status = 'Half-Day';
+    if (existing.breakType && existing.breakStartTime) {
+      update.$push = {
+        breakHistory: {
+          type: existing.breakType,
+          startedAt: existing.breakStartTime,
+          endedAt: scheduled
+            ? getCompanyDateTimeInstant(today, '17:30')
+            : now,
+        },
+      };
+    }
+
+    const attendance = await Attendance.findOneAndUpdate(
+      {
+        _id: existing._id,
+        employee: employee._id,
+        date: today,
+        checkInTime: { $ne: null },
+        checkOutTime: null,
+        breakType: existing.breakType,
+        breakStartTime: existing.breakStartTime,
+      },
+      update,
+      { returnDocument: 'after' }
+    );
 
     if (!attendance) {
       return res.status(404).json({
         success: false,
-        message: 'No attendance record found'
+        message: 'No active checked-in attendance session found.',
       });
     }
 
-    if (!attendance.checkInTime) {
-      return res.status(400).json({
-        success: false,
-        message: 'Cannot check out without checking in'
+    if (!scheduled) {
+      await User.findByIdAndUpdate(req.user._id, {
+        earlyCheckoutRestrictedDate: today,
       });
     }
-
-    attendance.checkOutTime = getCurrentTimeString();
-    attendance.onlineStatus = 'Offline';
-    attendance.breakType = null;
-    attendance.breakStartTime = null;
-    attendance.breakRemainingSeconds = 0;
-
-    await attendance.save();
     await attendance.populate('employee', 'firstName lastName employeeId');
 
     res.status(200).json({
       success: true,
-      message: 'Check-out successful',
+      message: scheduled
+        ? 'Working hours ended; attendance checked out automatically.'
+        : 'Early checkout successful. Attendance has been marked as Half-Day.',
+      checkoutType: attendance.checkoutType,
+      workingHours: attendance.workingHours,
       data: attendance
     });
   } catch (error) {
@@ -379,59 +445,7 @@ export const checkOut = async (req, res) => {
 
 // ─── MARK ATTENDANCE ──────────────────────────────────────────────────────
 export const markAttendance = async (req, res) => {
-  try {
-    const employee = await requireAttendanceEmployee(req, res);
-    if (!employee) return;
-    const targetDate = getZonedDateString();
-
-    let attendance = await Attendance.findOne({
-      employee: employee._id,
-      date: targetDate
-    });
-
-    if (!attendance) {
-      attendance = new Attendance({
-        employee: employee._id,
-        date: targetDate,
-        location: 'Office'
-      });
-    }
-
-    if (attendance.checkInTime) {
-      return res.status(400).json({
-        success: false,
-        message: 'Attendance already marked for today'
-      });
-    }
-
-    const now = new Date();
-    const minutes = getMinutesSinceMidnight(now);
-    const onTimeLimit = 9 * 60 + 30;
-    const isOnTime = minutes <= onTimeLimit;
-    const statusText = isOnTime ? 'Present' : 'Late';
-
-    attendance.checkInTime = getCurrentTimeString();
-    attendance.status = statusText;
-    attendance.onlineStatus = 'Online';
-
-    await attendance.save();
-    await attendance.populate('employee', 'firstName lastName employeeId');
-
-    res.status(200).json({
-      success: true,
-      message: 'Attendance marked successfully',
-      status: statusText,
-      checkInTime: attendance.checkInTime,
-      data: attendance
-    });
-  } catch (error) {
-    console.error('Mark attendance error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to mark attendance',
-      error: error.message
-    });
-  }
+  return checkIn(req, res);
 };
 
 // ─── START BREAK ──────────────────────────────────────────────────────────
@@ -440,8 +454,8 @@ export const startBreak = async (req, res) => {
     const { breakType } = req.body;
     const employee = await requireAttendanceEmployee(req, res);
     if (!employee) return;
-    const today = new Date().toISOString().split('T')[0];
-    const now = new Date();
+    const now = getServerNow();
+    const today = getCompanyDateKey(now);
 
     if (!BREAK_CONFIG[breakType]) {
       return res.status(400).json({
@@ -467,48 +481,62 @@ export const startBreak = async (req, res) => {
       });
     }
 
-    let attendance = await Attendance.findOne({
+    const attendance = await Attendance.findOne({
       employee: employee._id,
-      date: today
+      date: today,
+      checkInTime: { $ne: null },
+      checkOutTime: null,
     });
 
-    if (attendance && attendance.takenBreaks && attendance.takenBreaks.includes(breakType)) {
+    if (!attendance) {
+      return res.status(409).json({
+        success: false,
+        code: 'ATTENDANCE_SESSION_INACTIVE',
+        message: 'You need an active attendance session before starting a break.',
+      });
+    }
+
+    if (attendance.takenBreaks?.includes(breakType)) {
       return res.status(400).json({
         success: false,
         message: `${BREAK_CONFIG[breakType].label} break has already been taken today`
       });
     }
 
-    if (!attendance) {
-      attendance = new Attendance({
-        employee: employee._id,
-        date: today,
-        status: 'Not Marked',
-        onlineStatus: 'Offline'
+    const breakLabel = BREAK_CONFIG[breakType].label;
+    const started = await Attendance.findOneAndUpdate(
+      {
+        _id: attendance._id,
+        checkInTime: { $ne: null },
+        checkOutTime: null,
+        breakType: null,
+        takenBreaks: { $ne: breakType },
+      },
+      {
+        $set: {
+          onlineStatus: breakLabel,
+          breakType,
+          breakStartTime: now,
+          breakRemainingSeconds: remainingSeconds,
+        },
+        $addToSet: { takenBreaks: breakType },
+      },
+      { returnDocument: 'after' }
+    );
+
+    if (!started) {
+      return res.status(409).json({
+        success: false,
+        message: 'An active break exists or this break has already been taken today.',
       });
     }
-
-    const breakLabel = BREAK_CONFIG[breakType].label;
-    attendance.onlineStatus = breakLabel;
-    attendance.breakType = breakType;
-    attendance.breakStartTime = now;
-    attendance.breakRemainingSeconds = remainingSeconds;
-
-    if (!attendance.takenBreaks) {
-      attendance.takenBreaks = [];
-    }
-    if (!attendance.takenBreaks.includes(breakType)) {
-      attendance.takenBreaks.push(breakType);
-    }
-
-    await attendance.save();
-    await attendance.populate('employee', 'firstName lastName employeeId');
+    await started.populate('employee', 'firstName lastName employeeId');
 
     res.status(200).json({
       success: true,
       message: `${breakLabel} break started`,
       data: {
-        attendance,
+        attendance: started,
         breakType,
         remainingSeconds,
         breakLabel
@@ -529,7 +557,8 @@ export const endBreak = async (req, res) => {
   try {
     const employee = await requireAttendanceEmployee(req, res);
     if (!employee) return;
-    const today = new Date().toISOString().split('T')[0];
+    const now = getServerNow();
+    const today = getCompanyDateKey(now);
 
     const attendance = await Attendance.findOne({
       employee: employee._id,
@@ -543,6 +572,13 @@ export const endBreak = async (req, res) => {
       });
     }
 
+    if (!attendance.checkInTime || attendance.checkOutTime) {
+      return res.status(409).json({
+        success: false,
+        message: 'Break actions require an active attendance session.',
+      });
+    }
+
     if (!attendance.breakType || attendance.onlineStatus === 'Online') {
       return res.status(400).json({
         success: false,
@@ -550,26 +586,43 @@ export const endBreak = async (req, res) => {
       });
     }
 
-    // Keep the start/end pair so the timer can be audited later.
-    if (!attendance.breakHistory) attendance.breakHistory = [];
-    attendance.breakHistory.push({
-      type: attendance.breakType,
-      startedAt: attendance.breakStartTime,
-      endedAt: new Date()
-    });
+    const ended = await Attendance.findOneAndUpdate(
+      {
+        _id: attendance._id,
+        checkOutTime: null,
+        breakType: attendance.breakType,
+        breakStartTime: attendance.breakStartTime,
+      },
+      {
+        $set: {
+          onlineStatus: 'Online',
+          breakType: null,
+          breakStartTime: null,
+          breakRemainingSeconds: 0,
+        },
+        $push: {
+          breakHistory: {
+            type: attendance.breakType,
+            startedAt: attendance.breakStartTime,
+            endedAt: now,
+          },
+        },
+      },
+      { returnDocument: 'after' }
+    );
 
-    attendance.onlineStatus = 'Online';
-    attendance.breakType = null;
-    attendance.breakStartTime = null;
-    attendance.breakRemainingSeconds = 0;
-
-    await attendance.save();
-    await attendance.populate('employee', 'firstName lastName employeeId');
+    if (!ended) {
+      return res.status(409).json({
+        success: false,
+        message: 'This break was already ended or attendance has been checked out.',
+      });
+    }
+    await ended.populate('employee', 'firstName lastName employeeId');
 
     res.status(200).json({
       success: true,
       message: 'Break ended successfully',
-      data: attendance
+      data: ended
     });
   } catch (error) {
     console.error('End break error:', error);
@@ -586,13 +639,15 @@ export const getBreakRemaining = async (req, res) => {
   try {
     const employee = await requireAttendanceEmployee(req, res);
     if (!employee) return;
-    const today = new Date().toISOString().split('T')[0];
-    const now = new Date();
+    const now = getServerNow();
+    const today = getCompanyDateKey(now);
 
     const attendance = await Attendance.findOne({
       employee: employee._id,
-      date: today
-    }).lean();
+      date: today,
+      checkInTime: { $ne: null },
+      checkOutTime: null,
+    });
 
     if (!attendance || !attendance.breakType) {
       return res.status(200).json({
@@ -612,30 +667,50 @@ export const getBreakRemaining = async (req, res) => {
     const remainingSeconds = Math.max(0, totalAllowedSeconds - elapsedSeconds);
 
     if (remainingSeconds <= 0) {
-      if (!attendance.breakHistory) attendance.breakHistory = [];
-      attendance.breakHistory.push({
-        type: attendance.breakType,
-        startedAt: attendance.breakStartTime,
-        endedAt: new Date()
-      });
-      attendance.onlineStatus = 'Online';
-      attendance.breakType = null;
-      attendance.breakStartTime = null;
-      attendance.breakRemainingSeconds = 0;
-      await attendance.save();
+      const ended = await Attendance.findOneAndUpdate(
+        {
+          _id: attendance._id,
+          checkOutTime: null,
+          breakType: attendance.breakType,
+          breakStartTime: attendance.breakStartTime,
+        },
+        {
+          $set: {
+            onlineStatus: 'Online',
+            breakType: null,
+            breakStartTime: null,
+            breakRemainingSeconds: 0,
+          },
+          $push: {
+            breakHistory: {
+              type: attendance.breakType,
+              startedAt: attendance.breakStartTime,
+              endedAt: now,
+            },
+          },
+        },
+        { returnDocument: 'after' }
+      );
 
       return res.status(200).json({
         success: true,
         data: {
           isOnBreak: false,
           remainingSeconds: 0,
-          breakEnded: true
+          breakEnded: Boolean(ended)
         }
       });
     }
 
-    attendance.breakRemainingSeconds = remainingSeconds;
-    await attendance.save();
+    await Attendance.findOneAndUpdate(
+      {
+        _id: attendance._id,
+        checkOutTime: null,
+        breakType: attendance.breakType,
+        breakStartTime: attendance.breakStartTime,
+      },
+      { $set: { breakRemainingSeconds: remainingSeconds } }
+    );
 
     res.status(200).json({
       success: true,
@@ -661,18 +736,19 @@ export const getBreakStatus = async (req, res) => {
   try {
     const employee = await requireAttendanceEmployee(req, res);
     if (!employee) return;
-    const today = new Date().toISOString().split('T')[0];
-    const now = new Date();
+    const now = getServerNow();
+    const today = getCompanyDateKey(now);
 
     const attendance = await Attendance.findOne({
       employee: employee._id,
       date: today
     }).lean();
 
+    const attendanceActive = Boolean(attendance?.checkInTime && !attendance.checkOutTime);
     const availableBreaks = [];
     const takenBreaks = attendance?.takenBreaks || [];
 
-    for (const [type, config] of Object.entries(BREAK_CONFIG)) {
+    for (const [type, config] of Object.entries(attendanceActive ? BREAK_CONFIG : {})) {
       if (isBreakAvailable(type, now)) {
         // Exclude if it has already been taken, UNLESS it's the currently active break
         if (takenBreaks.includes(type) && attendance?.breakType !== type) {
@@ -693,7 +769,7 @@ export const getBreakStatus = async (req, res) => {
     }
 
     let currentBreak = null;
-    if (attendance?.breakType && attendance?.onlineStatus !== 'Online') {
+    if (attendanceActive && attendance?.breakType && attendance?.onlineStatus !== 'Online') {
       const startTime = new Date(attendance.breakStartTime);
       const config = BREAK_CONFIG[attendance.breakType];
       const totalAllowedMinutes = config ? calculateRemainingBreakTime(attendance.breakType, startTime) : 15;
@@ -715,8 +791,9 @@ export const getBreakStatus = async (req, res) => {
       data: {
         availableBreaks,
         takenBreaks,
+        attendanceActive,
         currentBreak,
-        isOnBreak: !!(attendance?.breakType && attendance?.onlineStatus !== 'Online'),
+        isOnBreak: Boolean(attendanceActive && attendance?.breakType && attendance?.onlineStatus !== 'Online'),
         onlineStatus: attendance?.onlineStatus || 'Online'
       }
     });
@@ -732,102 +809,17 @@ export const getBreakStatus = async (req, res) => {
 
 // ─── UPDATE STATUS ────────────────────────────────────────────────────────
 export const updateStatus = async (req, res) => {
-  try {
-    const { status, breakType } = req.body;
-    if (!['Online', 'Offline'].includes(status)) {
-      return res.status(400).json({
-        success: false,
-        message: 'status must be Online or Offline'
-      });
-    }
-    if (breakType && !BREAK_CONFIG[breakType]) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid break type'
-      });
-    }
-
-    const employee = await requireAttendanceEmployee(req, res);
-    if (!employee) return;
-
-    const today = new Date().toISOString().split('T')[0];
-
-    let attendance = await Attendance.findOne({
-      employee: employee._id,
-      date: today
-    });
-
-    if (!attendance) {
-      return res.status(404).json({
-        success: false,
-        message: 'No attendance record found for today'
-      });
-    }
-
-    if (status === 'Online') {
-      // Closing an active break: record the end time before clearing it.
-      if (attendance.breakType && attendance.breakStartTime) {
-        if (!attendance.breakHistory) attendance.breakHistory = [];
-        attendance.breakHistory.push({
-          type: attendance.breakType,
-          startedAt: attendance.breakStartTime,
-          endedAt: new Date()
-        });
-      }
-      attendance.onlineStatus = 'Online';
-      attendance.breakType = null;
-      attendance.breakStartTime = null;
-      attendance.breakRemainingSeconds = 0;
-    } else if (breakType && BREAK_CONFIG[breakType]) {
-      if (!isBreakAvailable(breakType)) {
-        return res.status(400).json({
-          success: false,
-          message: `${BREAK_CONFIG[breakType].label} is not available at this time`
-        });
-      }
-      if (attendance.takenBreaks && attendance.takenBreaks.includes(breakType)) {
-        return res.status(400).json({
-          success: false,
-          message: `${BREAK_CONFIG[breakType].label} break has already been taken today`
-        });
-      }
-      const breakLabel = BREAK_CONFIG[breakType].label;
-      attendance.onlineStatus = breakLabel;
-      attendance.breakType = breakType;
-      attendance.breakStartTime = new Date();
-
-      const remainingMinutes = calculateRemainingBreakTime(breakType, new Date());
-      attendance.breakRemainingSeconds = Math.floor(remainingMinutes * 60);
-
-      if (!attendance.takenBreaks) {
-        attendance.takenBreaks = [];
-      }
-      if (!attendance.takenBreaks.includes(breakType)) {
-        attendance.takenBreaks.push(breakType);
-      }
-    } else {
-      attendance.onlineStatus = 'Offline';
-      attendance.breakType = null;
-      attendance.breakStartTime = null;
-      attendance.breakRemainingSeconds = 0;
-    }
-
-    await attendance.save();
-    await attendance.populate('employee', 'firstName lastName employeeId');
-
-    res.status(200).json({
-      success: true,
-      message: 'Status updated successfully',
-      data: attendance
-    });
-  } catch (error) {
-    console.error('Update status error:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to update status',
-      error: error.message
-    });
+  const { status, breakType } = req.body;
+  if (status === 'Online' && !breakType) {
+    return endBreak(req, res);
   }
+  if (status === 'Offline' && BREAK_CONFIG[breakType]) {
+    return startBreak(req, res);
+  }
+  return res.status(400).json({
+    success: false,
+    message: 'Choose a valid break to start or end the active break.',
+  });
 };
 
 // ─── ADMIN SUMMARY ────────────────────────────────────────────────────────
@@ -841,13 +833,19 @@ export const getAdminSummary = async (req, res) => {
       });
     }
 
-    const targetDate = req.query.date || getZonedDateString();
+    const targetDate = req.query.date || getCompanyDateKey();
     if (!isValidDateString(targetDate)) {
       return res.status(400).json({
         success: false,
         message: 'date must use YYYY-MM-DD format'
       });
     }
+    const now = getServerNow();
+    const companyToday = getCompanyDateKey(now);
+    const attendancePeriodEnded =
+      targetDate < companyToday ||
+      (targetDate === companyToday &&
+        getCompanySeconds(now) >= WORKING_HOURS.workEndMinutes * 60);
     const employeeFilter = access.scope === 'department'
       ? getDepartmentAttendanceFilter(access.department)
       : {};
@@ -912,7 +910,12 @@ export const getAdminSummary = async (req, res) => {
         name: fullName,
         department: emp.department || '—',
         date: targetDate,
-        status: record?.status || 'Absent',
+        status: record?.status && record.status !== 'Not Marked'
+          ? record.status
+          : attendancePeriodEnded
+            ? 'Absent'
+            : 'Not Marked',
+        arrivalStatus: record?.arrivalStatus || null,
         checkInTime: record?.checkInTime || null,
         checkOutTime: record?.checkOutTime || null,
         onlineStatus: derivedOnlineStatus,

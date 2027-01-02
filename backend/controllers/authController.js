@@ -9,6 +9,7 @@ import { resolveEmployeeForAuthUser, findEmployeeByEmail } from "../utils/employ
 import { getJwtSecret } from "../utils/jwtSecret.js";
 import { userCache } from "../utils/cache.js";
 import { createNotificationForUser } from "./notificationController.js";
+import { getEmployeeWorkingAccess } from "../config/workingHours.js";
 
 const signToken = (id) =>
   jwt.sign({ id }, getJwtSecret(), {
@@ -321,6 +322,14 @@ export const loginUser = async (req, res) => {
         code: "ACCOUNT_REJECTED",
         message:
           "Your registration request was rejected by an administrator.",
+      });
+    }
+
+    const workingAccess = getEmployeeWorkingAccess(user);
+    if (!workingAccess.allowed) {
+      return res.status(403).json({
+        code: workingAccess.code,
+        message: workingAccess.message,
       });
     }
 

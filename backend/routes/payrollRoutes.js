@@ -23,6 +23,7 @@ router.use(protect);
 // Employee dropdown list
 router.get(
   "/employees",
+  authorizeRoles("Admin", "HR"),
   getPayrollEmployees
 );
 

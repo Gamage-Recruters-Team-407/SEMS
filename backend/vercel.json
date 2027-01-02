@@ -18,5 +18,11 @@
       "source": "/(.*)",
       "destination": "/app.js"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/internal/attendance/auto-checkout",
+      "schedule": "0 12 * * *"
+    }
   ]
 }

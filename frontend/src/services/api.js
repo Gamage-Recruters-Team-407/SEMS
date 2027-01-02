@@ -39,12 +39,19 @@ API.get = function (url, config = {}) {
     return inFlightGetRequests.get(cacheKey);
   }
 
-  const promise = originalGet(url, config).finally(() => {
-    // Keep deduplication window for 1500ms to collapse near-simultaneous mount calls
-    setTimeout(() => {
+  const promise = originalGet(url, config).then(
+    (response) => {
+      // Keep successful GETs briefly to collapse near-simultaneous mount calls.
+      setTimeout(() => {
+        inFlightGetRequests.delete(cacheKey);
+      }, 1500);
+      return response;
+    },
+    (error) => {
       inFlightGetRequests.delete(cacheKey);
-    }, 1500);
-  });
+      throw error;
+    }
+  );
 
   inFlightGetRequests.set(cacheKey, promise);
   return promise;
@@ -57,6 +64,25 @@ API.interceptors.response.use(
     return response;
   },
   async (error) => {
+    const restrictionCodes = [
+      "EMPLOYEE_LOGIN_TOO_EARLY",
+      "EMPLOYEE_WORKING_HOURS_ENDED",
+      "EARLY_CHECKOUT_RESTRICTION",
+      "EMPLOYEE_SESSION_EXPIRED",
+    ];
+    if (
+      error.response?.status === 403 &&
+      restrictionCodes.includes(error.response?.data?.code)
+    ) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+      sessionStorage.removeItem("token");
+      sessionStorage.removeItem("user");
+      if (!window.location.pathname.includes("/login")) {
+        window.location.href =
+          `/login?error=${encodeURIComponent(error.response.data.code)}`;
+      }
+    }
     // Handle 401 - Unauthorized
     if (error.response?.status === 401) {
       localStorage.removeItem("token");

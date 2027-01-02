@@ -1,3 +1,6 @@
+import "../components/admin/Management.css";
+import "./Employees.css";
+import EmployeeDialog from "../components/EmployeeDialog";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
@@ -9,7 +12,7 @@ import {
   RefreshCw,
   Loader2,
   Trash2,
-  Users,
+  Users, UserCheck, CalendarDays, UserMinus, UserX,
   AlertCircle,
   ChevronLeft,
   ChevronRight,
@@ -370,7 +373,6 @@ const Employees = () => {
       isMounted = false;
     };
     
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAnalytics]); // ✅ Dependency එක ලෙස 'showAnalytics' පමණක් තැබීමෙන් අනන්ත ලූපය සදහටම නතර වේ!
 
   // Lazy load detailed analytics
@@ -505,6 +507,7 @@ const Employees = () => {
     anchor.href = url;
     anchor.download = `employees_${new Date().toISOString().slice(0, 10)}.csv`;
     anchor.click();
+    showToast(`Exported ${employees.length} records from this page.`);
     URL.revokeObjectURL(url);
   };
 
@@ -536,18 +539,16 @@ const Employees = () => {
 
   // ─── RENDER METHOD ─────────────────────────────────────────────────────────
   return (
-    <div className="flex flex-col gap-6">
+    <div className="am workforce flex flex-col">
       {/* Upper Dashboard Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="wf-heading">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Employees</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Manage your team — {pagination.totalCount} employee{pagination.totalCount !== 1 ? "s" : ""} total
-          </p>
+          <h1 className="text-2xl font-bold text-gray-900">Employee directory</h1>
+
         </div>
 
         {canManage && (
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="wf-actions">
             <button
               onClick={() => setShowCSVImport(true)}
               className="px-3 py-2 text-sm font-medium text-gray-600 rounded-lg border border-gray-200 hover:bg-gray-50 transition flex items-center gap-1.5"
@@ -556,7 +557,7 @@ const Employees = () => {
             </button>
 
             <button
-              onClick={handleExportCSV}
+              disabled={!employees.length || loading} aria-description="Download this page as CSV" title="Export current page as CSV" onClick={handleExportCSV}
               className="px-3 py-2 text-sm font-medium text-gray-600 rounded-lg border border-gray-200 hover:bg-gray-50 transition flex items-center gap-1.5"
             >
               <Download size={15} /> Export
@@ -570,7 +571,7 @@ const Employees = () => {
             </button>
 
             <button
-              onClick={() => setShowAnalytics(!showAnalytics)}
+              aria-expanded={showAnalytics} onClick={() => setShowAnalytics(!showAnalytics)}
               className={`px-3 py-2 text-sm font-medium rounded-lg border transition flex items-center gap-1.5 ${
                 showAnalytics ? "bg-indigo-50 border-indigo-200 text-indigo-700" : "text-gray-600 border-gray-200 hover:bg-gray-50"
               }`}
@@ -583,12 +584,12 @@ const Employees = () => {
 
       {/* Stat Cards Row */}
       {canManage && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <StatCard label="Total" value={stats.total} color="bg-indigo-500" icon={Users} />
-          <StatCard label="Active" value={stats.active} color="bg-emerald-500" icon={Users} />
-          <StatCard label="On Leave" value={stats.onLeave} color="bg-amber-500" icon={Users} />
-          <StatCard label="Inactive" value={stats.inactive} color="bg-gray-400" icon={Users} />
-          <StatCard label="Terminated" value={stats.terminated} color="bg-red-500" icon={Users} />
+        <div className="wf-stats">
+          <StatCard label="Total employees" value={stats.total} color="bg-indigo-500" icon={Users} />
+          <StatCard label="Active" value={stats.active} color="bg-emerald-500" icon={UserCheck} />
+          <StatCard label="On Leave" value={stats.onLeave} color="bg-amber-500" icon={CalendarDays} />
+          <StatCard label="Inactive" value={stats.inactive} color="bg-gray-400" icon={UserMinus} />
+          <StatCard label="Terminated" value={stats.terminated} color="bg-red-500" icon={UserX} />
         </div>
       )}
 
@@ -597,20 +598,20 @@ const Employees = () => {
         <AnalyticsPanel isOpen={showAnalytics} data={analyticsData} loading={analyticsLoading} />
       )}
 
-      {/* Search Bar and Layout Toggles */}
-      <div className="flex items-center gap-3">
-        <div className="relative flex-1 max-w-md">
+      <section className="wf-panel" aria-label="Directory results">
+      <div className="wf-tools">
+        <div className="wf-search relative">
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
           <input
             type="text"
-            placeholder={isDirectoryViewer ? "Search by name or employee ID…" : "Search by name, email, or employee ID…"}
+            aria-label="Search employees" placeholder={isDirectoryViewer ? "Search by name or employee ID…" : "Search by name, email, or employee ID…"}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             className="w-full pl-10 pr-10 py-2.5 text-sm border border-gray-200 rounded-xl bg-white focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none shadow-sm transition"
           />
           {searchInput && (
             <button
-              onClick={() => { setSearchInput(""); updateParams({ search: "" }); }}
+              aria-label="Clear search" onClick={() => { setSearchInput(""); updateParams({ search: "" }); }}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
             >
               <X size={14} />
@@ -618,19 +619,20 @@ const Employees = () => {
           )}
         </div>
 
+        {canManage && <AdvancedFilters search={urlSearch} onRemoveSearch={() => { setSearchInput(""); updateParams({search: ""}); }} filters={advancedFilters} onChange={handleFilterChange} onClear={handleFilterClear} />}
         {!isDirectoryViewer && (
-        <div className="flex items-center border border-gray-200 rounded-lg overflow-hidden">
+        <div className="wf-switch flex items-center border border-gray-200 rounded-lg overflow-hidden">
           <button
             onClick={() => toggleView("table")}
             className={`p-2.5 transition ${viewMode === "table" ? "bg-indigo-50 text-indigo-600" : "text-gray-400 hover:text-gray-600 hover:bg-gray-50"}`}
-            title="Table view"
+            aria-pressed={viewMode === "table"} title="Table view"
           >
             <LayoutList size={16} />
           </button>
           <button
             onClick={() => toggleView("grid")}
             className={`p-2.5 transition ${viewMode === "grid" ? "bg-indigo-50 text-indigo-600" : "text-gray-400 hover:text-gray-600 hover:bg-gray-50"}`}
-            title="Grid view"
+            aria-pressed={viewMode === "grid"} title="Grid view"
           >
             <LayoutGrid size={16} />
           </button>
@@ -647,16 +649,15 @@ const Employees = () => {
         </button>
       </div>
 
-      {canManage && (
-        <AdvancedFilters filters={advancedFilters} onChange={handleFilterChange} onClear={handleFilterClear} />
-      )}
+
 
       {/* Bulk Delete Trigger Bar */}
       {canDelete && selectedIds.size > 0 && (
         <div className="flex items-center gap-3 px-4 py-3 bg-indigo-50 border border-indigo-200 rounded-xl">
           <span className="text-sm font-semibold text-indigo-700">{selectedIds.size} selected</span>
+          <button aria-label="Clear selection" onClick={() => setSelectedIds(new Set())}><X size={16}/></button>
           <button
-            onClick={() => setShowBulkConfirm(true)}
+            onClick={() => { setError(""); setShowBulkConfirm(true); }}
             className="ml-auto px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 border border-red-200 hover:bg-red-100 rounded-lg transition flex items-center gap-1"
           >
             <Trash2 size={13} /> Delete Selected
@@ -668,7 +669,7 @@ const Employees = () => {
         <div className="flex items-start gap-2.5 px-4 py-3 bg-red-50 border border-red-200 rounded-xl text-sm text-red-700">
           <AlertCircle size={16} className="flex-shrink-0 mt-0.5" />
           <span className="flex-1">{error}</span>
-          <button onClick={() => setError("")} className="flex-shrink-0 hover:text-red-900">
+          <button aria-label="Dismiss error" onClick={() => setError("")} className="flex-shrink-0 hover:text-red-900">
             <X size={14} />
           </button>
         </div>
@@ -679,6 +680,11 @@ const Employees = () => {
         <div className="flex flex-col items-center justify-center py-16">
           <Loader2 size={32} className="text-indigo-500 animate-spin mb-3" />
           <p className="text-sm text-gray-500">Loading employees…</p>
+        </div>
+      ) : employees.length === 0 ? (
+        <div role="status" className="rounded-2xl border border-gray-200 bg-white px-5 py-12 text-center">
+          <h2 className="font-semibold text-gray-900">No employees found</h2>
+          <p className="mt-2 text-sm text-gray-600">Check your search and filters or try another page.</p>
         </div>
       ) : isDirectoryViewer ? (
         <EmployeeDirectory
@@ -696,7 +702,7 @@ const Employees = () => {
           onToggleSelect={handleToggleSelect}
           onSelectAll={handleSelectAll}
           onEdit={canManage ? (emp) => { setEditTarget(emp); setShowAddModal(true); } : undefined}
-          onDelete={canDelete ? setDeleteTarget : undefined}
+          onDelete={canDelete ? emp => { setError(""); setDeleteTarget(emp); } : undefined}
           onDocuments={setDocTarget}
           onViewDetails={setDetailsTarget}
           onInlineUpdate={handleInlineUpdate}
@@ -709,15 +715,15 @@ const Employees = () => {
           onToggleSelect={handleToggleSelect}
           onSelectAll={handleSelectAll}
           onEdit={canManage ? (emp) => { setEditTarget(emp); setShowAddModal(true); } : undefined}
-          onDelete={canDelete ? setDeleteTarget : undefined}
+          onDelete={canDelete ? emp => { setError(""); setDeleteTarget(emp); } : undefined}
           onDocuments={setDocTarget}
           onViewDetails={setDetailsTarget}
         />
       )}
 
       {/* Pagination Controls */}
-      {pagination.totalPages > 0 && (
-        <div className="flex items-center justify-between px-1">
+      {(employees.length > 0 || urlPage > 1) && pagination.totalPages > 0 && (
+        <div className="wf-pages">
           <p className="text-sm text-gray-500">
             Showing <span className="font-semibold">{rangeStart}–{rangeEnd}</span> of{" "}
             <span className="font-semibold">{pagination.totalCount}</span>
@@ -725,7 +731,7 @@ const Employees = () => {
 
           <div className="flex items-center gap-1">
             <button
-              onClick={() => updateParams({ page: urlPage - 1 })}
+              aria-label="Previous page" onClick={() => updateParams({ page: urlPage - 1 })}
               disabled={urlPage <= 1}
               className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed transition"
             >
@@ -746,7 +752,7 @@ const Employees = () => {
 
               return (
                 <button
-                  key={pageNum}
+                  key={pageNum} aria-label={`Page ${pageNum}`} aria-current={pageNum === urlPage ? "page" : undefined}
                   onClick={() => updateParams({ page: pageNum })}
                   className={`w-8 h-8 rounded-lg text-sm font-medium transition ${
                     pageNum === urlPage ? "bg-indigo-600 text-white shadow-sm" : "text-gray-600 hover:bg-gray-100"
@@ -758,7 +764,7 @@ const Employees = () => {
             })}
 
             <button
-              onClick={() => updateParams({ page: urlPage + 1 })}
+              aria-label="Next page" onClick={() => updateParams({ page: urlPage + 1 })}
               disabled={urlPage >= pagination.totalPages}
               className="p-2 rounded-lg text-gray-500 hover:bg-gray-100 disabled:opacity-30 disabled:cursor-not-allowed transition"
             >
@@ -768,8 +774,11 @@ const Employees = () => {
         </div>
       )}
 
+      </section>
+
       {/* Modals Mounting */}
-      <AddEmployeeModal
+      <AddEmployeeModal management
+        salaryLabel="Salary (LKR)"
         isOpen={showAddModal || Boolean(editTarget)}
         onClose={() => { setShowAddModal(false); setEditTarget(null); }}
         onSuccess={handleEmployeeSaved}
@@ -777,7 +786,7 @@ const Employees = () => {
       />
 
       {docTarget && (
-        <DocumentModal
+        <DocumentModal management
           isOpen={Boolean(docTarget)}
           onClose={() => setDocTarget(null)}
           employee={docTarget}
@@ -793,11 +802,7 @@ const Employees = () => {
 
       {/* Confirms Container */}
       {deleteTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ backgroundColor: "rgba(0,0,0,0.45)", backdropFilter: "blur(4px)" }}
-          onClick={(e) => e.target === e.currentTarget && !deleting && setDeleteTarget(null)}
-        >
+        <EmployeeDialog title="Delete employee" busy={deleting} onClose={() => setDeleteTarget(null)}>
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
             <div className="w-12 h-12 bg-red-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
               <Trash2 size={22} className="text-red-600" />
@@ -809,6 +814,7 @@ const Employees = () => {
                 {deleteTarget.firstName} {deleteTarget.lastName}
               </span>? This action cannot be undone.
             </p>
+            {error && <p role="alert" className="text-red-700 mb-3">{error}</p>}
             <div className="flex gap-3">
               <button
                 onClick={() => setDeleteTarget(null)}
@@ -826,14 +832,10 @@ const Employees = () => {
               </button>
             </div>
           </div>
-        </div>
+        </EmployeeDialog>
       )}
       {showBulkConfirm && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          style={{ backgroundColor: "rgba(0,0,0,0.45)", backdropFilter: "blur(4px)" }}
-          onClick={(e) => e.target === e.currentTarget && !bulkDeleting && setShowBulkConfirm(false)}
-        >
+        <EmployeeDialog title="Bulk delete" busy={bulkDeleting} onClose={() => setShowBulkConfirm(false)}>
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
             <div className="w-12 h-12 bg-red-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
               <Trash2 size={22} className="text-red-600" />
@@ -842,6 +844,7 @@ const Employees = () => {
             <p className="text-sm text-gray-500 text-center mb-6">
               Delete <span className="font-semibold text-gray-800">{selectedIds.size}</span> selected employee{selectedIds.size !== 1 ? "s" : ""}? This action cannot be undone.
             </p>
+            {error && <p role="alert" className="text-red-700 mb-3">{error}</p>}
             <div className="flex gap-3">
               <button
                 onClick={() => setShowBulkConfirm(false)}
@@ -859,7 +862,7 @@ const Employees = () => {
               </button>
             </div>
           </div>
-        </div>
+        </EmployeeDialog>
       )}
 
       <EmployeeDetailsModal
@@ -870,12 +873,12 @@ const Employees = () => {
 
       {/* Global Toast Message */}
       {toast && (
-        <div className="fixed bottom-6 right-6 z-[60] flex items-center gap-3 px-5 py-3.5 bg-gray-900 text-white text-sm font-medium rounded-xl shadow-2xl animate-fade-in">
+        <div role="status" className="wf-toast fixed bottom-6 right-6 z-[60] flex items-center gap-3 px-5 py-3.5 bg-gray-900 text-white text-sm font-medium rounded-xl shadow-2xl animate-fade-in">
           <svg className="w-4 h-4 text-emerald-400 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
           </svg>
           {toast}
-          <button onClick={() => setToast("")} className="ml-2 text-gray-400 hover:text-white">
+          <button aria-label="Dismiss notification" onClick={() => setToast("")} className="ml-2 text-gray-400 hover:text-white">
             <X size={14} />
           </button>
         </div>

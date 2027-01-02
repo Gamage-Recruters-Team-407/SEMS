@@ -20,10 +20,33 @@ const attendanceSchema = new mongoose.Schema({
     type: String,
     default: null
   },
+  checkInAt: {
+    type: Date,
+    default: null
+  },
+  checkOutAt: {
+    type: Date,
+    default: null
+  },
+  sessionState: {
+    type: String,
+    enum: ['Not checked in', 'Checked out', 'Active', null],
+    default: null
+  },
+  checkoutType: {
+    type: String,
+    enum: ['Manual-Early', 'Scheduled', null],
+    default: null
+  },
   status: {
     type: String,
     enum: ['Present', 'Absent', 'Late', 'Half-Day', 'Not Marked'],
     default: 'Not Marked'
+  },
+  arrivalStatus: {
+    type: String,
+    enum: ['Present', 'Late', null],
+    default: null
   },
   onlineStatus: {
     type: String,
