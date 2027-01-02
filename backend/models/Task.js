@@ -46,6 +46,22 @@ const taskSchema = new mongoose.Schema(
       default: "To Do",
     },
 
+    priority: {
+      type: String,
+      enum: ["Low", "Medium", "High"],
+    },
+
+    startDate: {
+      type: Date,
+      default: null,
+    },
+
+    additionalInstructions: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
     progress: {
       type: Number,
       min: 0,

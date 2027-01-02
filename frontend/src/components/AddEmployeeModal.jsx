@@ -1,4 +1,5 @@
-import { useState, useRef, useEffect } from "react";
+import EmployeeDialog from "./EmployeeDialog";
+import { useState, useRef } from "react";
 import {
   X,
   User,
@@ -44,7 +45,7 @@ const INITIAL_FORM = {
 // ─── Field components ─────────────────────────────────────────────────────────
 const InputField = ({ label, icon: Icon, error, ...props }) => (
   <div className="flex flex-col gap-1">
-    <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+    <label htmlFor={`wf-${props.name}`} className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
       {label}
     </label>
     <div className="relative">
@@ -55,18 +56,21 @@ const InputField = ({ label, icon: Icon, error, ...props }) => (
         />
       )}
       <input
+        id={`wf-${props.name}`} aria-invalid={!!error}
+        aria-describedby={error ? `wf-error-${props.name}` : undefined}
+        aria-label={label}
         {...props}
         className={`w-full ${Icon ? "pl-9" : "pl-3"} pr-3 py-2.5 text-sm rounded-lg border ${error ? "border-red-400 bg-red-50" : "border-gray-200 bg-gray-50"
           } focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition disabled:cursor-not-allowed disabled:bg-gray-100`}
       />
     </div>
-    {error && <p className="text-xs text-red-500 mt-0.5">{error}</p>}
+    {error && <p id={`wf-error-${props.name}`} role="alert" className="text-xs text-red-500 mt-0.5">{error}</p>}
   </div>
 );
 
 const SelectField = ({ label, icon: Icon, children, error, ...props }) => (
   <div className="flex flex-col gap-1">
-    <label className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+    <label htmlFor={`wf-${props.name}`} className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
       {label}
     </label>
     <div className="relative">
@@ -77,6 +81,9 @@ const SelectField = ({ label, icon: Icon, children, error, ...props }) => (
         />
       )}
       <select
+        id={`wf-${props.name}`} aria-invalid={!!error}
+        aria-describedby={error ? `wf-error-${props.name}` : undefined}
+        aria-label={label}
         {...props}
         className={`w-full ${Icon ? "pl-9" : "pl-3"} pr-3 py-2.5 text-sm rounded-lg border ${error ? "border-red-400 bg-red-50" : "border-gray-200 bg-gray-50"
           } focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition appearance-none`}
@@ -84,7 +91,7 @@ const SelectField = ({ label, icon: Icon, children, error, ...props }) => (
         {children}
       </select>
     </div>
-    {error && <p className="text-xs text-red-500 mt-0.5">{error}</p>}
+    {error && <p id={`wf-error-${props.name}`} role="alert" className="text-xs text-red-500 mt-0.5">{error}</p>}
   </div>
 );
 
@@ -129,7 +136,7 @@ const validate = (form, touchedFields = null) => {
 
   // Phone — Fix #6: validate characters FIRST, then digit count (dead-code was reversed)
   if (check("phone") && form.phone.trim()) {
-    if (!/^[\d\s+\-()\[\]]+$/.test(form.phone.trim()))
+    if (!/^[\d\s+\-()[\]]+$/.test(form.phone.trim()))
       errors.phone = "Phone number contains invalid characters.";
     else {
       const digits = form.phone.replace(/\D/g, "");
@@ -225,7 +232,7 @@ const buildFormFromEmployee = (employee) => ({
  *   onClose   fn
  *   onSuccess fn(newEmployee)  — called after successful creation/update
  */
-const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
+const EmployeeForm = ({ management = false, onClose, onSuccess, salaryLabel = "Salary (USD)", employee = null }) => {
   const { user: currentUser } = useAuth();
   const [form, setForm] = useState(() =>
     employee?._id ? buildFormFromEmployee(employee) : INITIAL_FORM
@@ -244,24 +251,7 @@ const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
   const [photoError, setPhotoError] = useState("");
   const photoInputRef = useRef(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      setForm(employee?._id ? buildFormFromEmployee(employee) : INITIAL_FORM);
-      setErrors({});
-      setTouched(new Set());
-      setApiError("");
-      setPhotoFile(null);
-      setPhotoPreview(
-        employee?.profilePhoto
-          ? (employee.profilePhoto.startsWith("http")
-            ? employee.profilePhoto
-            : `${import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL?.replace("/api", "") || ""}/${employee.profilePhoto}`)
-          : null
-      );
-    }
-  }, [isOpen, employee]);
 
-  if (!isOpen) return null;
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -292,6 +282,7 @@ const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
     setTouched(allFields);
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
+      e.currentTarget.elements.namedItem(Object.keys(validationErrors)[0])?.focus();
       return;
     }
 
@@ -378,11 +369,7 @@ const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: "rgba(0,0,0,0.5)", backdropFilter: "blur(4px)" }}
-      onClick={(e) => e.target === e.currentTarget && handleClose()}
-    >
+    <EmployeeDialog management={management} title={employee ? "Edit employee" : "Add employee"} busy={loading} onClose={handleClose}>
       {/* Fix #5: submit button is now INSIDE the <form> so Enter key works */}
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
 
@@ -400,7 +387,7 @@ const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
           </div>
           <button
             type="button"
-            onClick={handleClose}
+            aria-label="Close employee form" onClick={handleClose}
             className="p-2 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition"
           >
             <X size={20} />
@@ -551,7 +538,7 @@ const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
                 </SelectField>
 
                 <InputField
-                  label="Salary (USD)" icon={DollarSign} name="salary"
+                  label={salaryLabel} icon={DollarSign} name="salary"
                   type="number" min="0" placeholder="60000"
                   value={form.salary} onChange={handleChange} onBlur={handleBlur}
                   error={errors.salary}
@@ -595,7 +582,7 @@ const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
                 <div className="relative">
                   <MapPin size={14} className="absolute left-3 top-3 text-gray-400 pointer-events-none" />
                   <textarea
-                    name="address" rows={2}
+                    id="wf-address" aria-invalid={!!errors.address} name="address" rows={2}
                     placeholder="123 Main St, City, State, ZIP"
                     value={form.address}
                     onChange={handleChange}
@@ -659,8 +646,10 @@ const AddEmployeeModal = ({ isOpen, onClose, onSuccess, employee = null }) => {
         </form>{/* end form */}
 
       </div>
-    </div>
+    </EmployeeDialog>
   );
 };
 
-export default AddEmployeeModal;
+export default function AddEmployeeModal({ isOpen, ...props }) {
+  return isOpen ? <EmployeeForm key={props.employee?._id || "new"} {...props} /> : null;
+}

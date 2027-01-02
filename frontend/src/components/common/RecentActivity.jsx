@@ -1,50 +1,42 @@
-import { useState, useEffect } from 'react';
-import { Clock, Calendar, Activity } from 'lucide-react';
-import API from '../../services/api';
+import { useEffect, useState } from "react";
+import { Activity, CalendarDays, Clock3 } from "lucide-react";
+import { format, isValid, parseISO } from "date-fns";
+import API from "../../services/api";
 
-const iconMap = {
-  attendance: { icon: Clock, bg: "bg-emerald-50", color: "text-emerald-600" },
-  leave: { icon: Calendar, bg: "bg-orange-50", color: "text-orange-600" },
-  default: { icon: Activity, bg: "bg-indigo-50", color: "text-indigo-600" },
-};
+const icons = { attendance: Clock3, leave: CalendarDays };
 
-const RecentActivity = () => {
-  const [activities, setActivities] = useState([]);
+export default function RecentActivity() {
+  const [activities, setActivities] = useState(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    API.get('/dashboard/activity')
+    API.get("/dashboard/activity")
       .then(res => setActivities(res.data.data))
-      .catch(err => console.error('Failed to fetch activity:', err));
+      .catch(() => setFailed(true));
   }, []);
 
   return (
-    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-      <div className="flex items-center justify-between mb-5">
-        <h3 className="font-bold text-lg text-gray-800">Recent Activity</h3>
-        <span className="text-xs text-gray-400">{activities.length} events</span>
-      </div>
-      <div className="space-y-3">
-        {activities.length === 0 ? (
-          <p className="text-gray-400 text-sm">No recent activity.</p>
-        ) : (
-          activities.map((a, i) => {
-            const style = iconMap[a.type] || iconMap.default;
-            const Icon = style.icon;
+    <section className="ep-panel admin-activity">
+      <h2>Recent activity</h2>
+      {failed ? <p role="alert">Activity unavailable</p> : !activities?.length ? (
+        <p className="ep-empty">{activities ? "No recent activity" : "Loading activity…"}</p>
+      ) : (
+        <ol>
+          {activities.map(({ name, message, date, type }, index) => {
+            const Icon = icons[type] || Activity;
+            const timestamp = parseISO(date || "");
             return (
-              <div key={i} className="flex items-center gap-4 p-3 rounded-xl hover:bg-gray-50 transition">
-                <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${style.bg}`}>
-                  <Icon className={`w-4 h-4 ${style.color}`} />
+              <li key={index}>
+                <Icon size={16} aria-hidden="true" data-event={type} />
+                <div>
+                  <p><strong>{name}</strong> {message}</p>
+                  {isValid(timestamp) && <time dateTime={date}>{format(timestamp, "dd MMM · h:mm a")}</time>}
                 </div>
-                <p className="text-sm text-gray-700">
-                  <span className="font-semibold">{a.name}</span> {a.message}
-                </p>
-              </div>
+              </li>
             );
-          })
-        )}
-      </div>
-    </div>
+          })}
+        </ol>
+      )}
+    </section>
   );
-};
-
-export default RecentActivity;
+}

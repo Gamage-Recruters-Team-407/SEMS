@@ -1,3 +1,5 @@
+import "../components/admin/Management.css";
+import ManagementDialog from "../components/admin/ManagementDialog";
 import { useState, useEffect, useCallback } from "react";
 import { Navigate } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -9,7 +11,7 @@ import {
   XCircle,
   Search,
   RefreshCw,
-  ShieldCheck,
+
   Mail,
   Loader2,
   ChevronLeft,
@@ -50,6 +52,8 @@ const Registrations = () => {
     totalPages: 1,
   });
   const [loading, setLoading] = useState(true);
+  const [decision, setDecision] = useState(null);
+  const [loadError, setLoadError] = useState(false);
   const [actionId, setActionId] = useState(null);
 
   const loadRegistrations = useCallback(async (status, targetPage, query) => {
@@ -60,6 +64,7 @@ const Registrations = () => {
         limit: PAGE_SIZE,
         search: query,
       });
+      setLoadError(false);
       setRegistrations(Array.isArray(res?.data) ? res.data : []);
       if (res?.counts) {
         setCounts(res.counts);
@@ -68,6 +73,7 @@ const Registrations = () => {
         setPagination(res.pagination);
       }
     } catch (err) {
+      setLoadError(true);
       toast.error(err?.response?.data?.message || "Failed to load registrations.");
     } finally {
       setLoading(false);
@@ -76,12 +82,14 @@ const Registrations = () => {
 
   const fetchRegistrations = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     await loadRegistrations(statusFilter, page, search);
   }, [loadRegistrations, statusFilter, page, search]);
 
   useEffect(() => {
     if (user?.role === "Admin") {
-      loadRegistrations(statusFilter, page, search);
+      const timer = setTimeout(() => loadRegistrations(statusFilter, page, search), 0);
+      return () => clearTimeout(timer);
     }
   }, [user?.role, statusFilter, page, search, loadRegistrations]);
 
@@ -128,21 +136,30 @@ const Registrations = () => {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
+    <div className="am am-approvals space-y-5">
+      {decision && (
+        <ManagementDialog title={decision.action + " registration?"} busy={Boolean(actionId)} onClose={() => setDecision(null)}>
+          <p className="break-words">{decision.item.name} · {decision.item.email}</p>
+          <p className="mt-2 text-gray-600">{decision.action === "Approve"
+            ? "Allow this account to access SEMS with its assigned role."
+            : "Deny this account access to SEMS."}</p>
+          <div className="am-actions">
+            <button disabled={Boolean(actionId)} onClick={() => setDecision(null)}>Cancel</button>
+            <button className={decision.action === "Approve" ? "bg-indigo-600 text-white" : "bg-red-700 text-white"}
+              disabled={Boolean(actionId)} onClick={async () => {
+                await (decision.action === "Approve" ? handleApprove : handleReject)(decision.item);
+                setDecision(null);
+              }}>{actionId ? "Saving…" : decision.action}</button>
+          </div>
+        </ManagementDialog>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2.5">
-            <ShieldCheck className="text-indigo-600" size={26} />
-            Registration Approvals
-          </h1>
-          <p className="text-sm text-gray-500 mt-1">
-            Review and approve new user registrations before they can access the system.
-          </p>
+          <h1>Registration requests</h1>
         </div>
         <button
           type="button"
-          onClick={fetchRegistrations}
+          onClick={() => fetchRegistrations()}
           disabled={loading}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-gray-200 bg-white text-sm font-semibold text-gray-700 hover:bg-gray-50 transition disabled:opacity-50"
         >
@@ -152,7 +169,7 @@ const Registrations = () => {
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="am-metrics">
         <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-4 flex items-center gap-3">
           <div className="w-10 h-10 bg-amber-500 rounded-xl flex items-center justify-center">
             <Clock size={18} className="text-white" />
@@ -196,7 +213,7 @@ const Registrations = () => {
               <button
                 key={tab.key}
                 type="button"
-                onClick={() => handleStatusChange(tab.key)}
+                aria-pressed={active} onClick={() => handleStatusChange(tab.key)}
                 className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition flex items-center gap-2 ${
                   active
                     ? "bg-indigo-600 text-white shadow-sm"
@@ -225,7 +242,7 @@ const Registrations = () => {
             type="text"
             value={search}
             onChange={(e) => handleSearchChange(e.target.value)}
-            placeholder="Search by name or email..."
+            aria-label="Search registrations" placeholder="Search by name or email"
             className="w-full pl-10 pr-4 py-2 rounded-xl border border-gray-200 text-sm outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500"
           />
         </div>
@@ -233,7 +250,9 @@ const Registrations = () => {
 
       {/* Table */}
       <div className="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">
-        {loading ? (
+        {loadError ? (
+          <p role="alert" className="p-6 text-red-700">Requests could not be loaded. Select Refresh to retry.</p>
+        ) : loading ? (
           <div className="flex items-center justify-center py-16 text-gray-500 gap-2">
             <Loader2 size={20} className="animate-spin text-indigo-600" />
             <span className="text-sm font-medium">Loading registrations...</span>
@@ -279,7 +298,7 @@ const Registrations = () => {
                       </td>
                       <td className="py-3.5 px-5 text-gray-500 text-xs">
                         {item.createdAt
-                          ? new Date(item.createdAt).toLocaleString()
+                          ? new Date(item.createdAt).toLocaleString("en-GB", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
                           : "—"}
                       </td>
                       <td className="py-3.5 px-5">
@@ -297,7 +316,7 @@ const Registrations = () => {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleApprove(item)}
+                              onClick={() => setDecision({ item, action: "Approve" })}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition disabled:opacity-50"
                             >
                               {isBusy ? (
@@ -312,7 +331,7 @@ const Registrations = () => {
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleReject(item)}
+                              onClick={() => setDecision({ item, action: "Reject" })}
                               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold transition disabled:opacity-50"
                             >
                               <UserX size={14} />
@@ -330,7 +349,7 @@ const Registrations = () => {
         )}
 
         {/* Pagination */}
-        {!loading && pagination.totalCount > 0 && (
+        {!loadError && !loading && pagination.totalCount > 0 && (
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-3.5 border-t border-gray-100 bg-gray-50/50 text-xs text-gray-600">
             <div>
               Showing{" "}

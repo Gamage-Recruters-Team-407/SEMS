@@ -8,7 +8,6 @@
   min-height: 100vh;
   min-height: 100svh;
   color: var(--auth-navy);
-  font-family: var(--sems-font-family);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -112,7 +111,7 @@
   color: var(--auth-white);
   font-size: clamp(2.5rem, 4.1vw, 4.4rem);
   font-weight: var(--sems-font-weight-bold);
-  letter-spacing: -0.05em;
+  letter-spacing: -0.025em;
   line-height: 1.06;
 }
 
@@ -306,7 +305,7 @@
   color: var(--auth-navy);
   font-size: var(--sems-font-size-auth-heading);
   font-weight: var(--sems-font-weight-bold);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.02em;
   line-height: 1.2;
 }
 

@@ -72,6 +72,9 @@ const BreakNotification = () => {
   const [notificationType, setNotificationType] = useState('info');
   const [availableBreaks, setAvailableBreaks] = useState([]);
   const [takenBreaks, setTakenBreaks] = useState([]);
+  const [attendanceActive, setAttendanceActive] = useState(false);
+  const [breakStatusLoading, setBreakStatusLoading] = useState(true);
+  const [breakStatusError, setBreakStatusError] = useState('');
 
   const [showPopup, setShowPopup] = useState(false);
 
@@ -111,6 +114,15 @@ const BreakNotification = () => {
     setShowPopup(isBreakActive);
   }, [isBreakActive]);
 
+  useEffect(() => {
+    const refreshAttendanceStatus = () => {
+      fetchBreakStatusRef.current?.();
+    };
+    window.addEventListener('sems:attendance-updated', refreshAttendanceStatus);
+    return () =>
+      window.removeEventListener('sems:attendance-updated', refreshAttendanceStatus);
+  }, []);
+
   // ─── BREAK MAP ─────────────────────────────────────────────────────────────
   const breakMap = useMemo(() => {
     const map = {};
@@ -139,10 +151,13 @@ const BreakNotification = () => {
   const fetchBreakStatus = useCallback(async () => {
     if (!isMountedRef.current) return;
 
+    setBreakStatusLoading(true);
+    setBreakStatusError('');
     try {
       const response = await API.get('/attendance/break/status');
       const data = response.data?.data || response.data || {};
 
+      setAttendanceActive(Boolean(data.attendanceActive));
       const nextTaken = Array.isArray(data.takenBreaks) ? data.takenBreaks : [];
       setTakenBreaks(nextTaken);
       setAvailableBreaks(
@@ -175,6 +190,11 @@ const BreakNotification = () => {
       }
     } catch (err) {
       console.error('Failed to fetch break status:', err);
+      setBreakStatusError(
+        err.response?.data?.message || 'Unable to load break availability.'
+      );
+    } finally {
+      if (isMountedRef.current) setBreakStatusLoading(false);
     }
   }, []);
 
@@ -230,10 +250,12 @@ const BreakNotification = () => {
       await fetchBreakStatus();
 
       console.log(`✅ Status updated to: ${status}${breakType ? ` (${breakType})` : ''}`);
-      return response.data?.data || response.data;
+      const data = response.data?.data || response.data;
+      return data?.attendance || data;
     } catch (error) {
       console.error('Failed to update status:', error);
-      showNotificationMessage('⚠️ Status updated locally (API error)', 'error');
+      showNotificationMessage('Unable to update the break. Please try again.', 'error');
+      throw error;
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -279,6 +301,7 @@ const BreakNotification = () => {
 
   // ─── HANDLE START BREAK ──────────────────────────────────────────────────
   const handleStartBreak = useCallback(async (breakItem) => {
+    if (!attendanceActive || isUpdatingStatus) return;
     try {
       const updatedAttendance = await updateUserStatus('Offline', breakItem.id);
       await fetchBreakStatus();
@@ -321,7 +344,7 @@ const BreakNotification = () => {
       setAudioError(true);
       showNotificationMessage('⚠️ Failed to start break', 'error');
     }
-  }, [updateUserStatus, soundEnabled, showNotificationMessage, startCountdown, fetchBreakStatus, trackBreakStart]);
+  }, [attendanceActive, isUpdatingStatus, updateUserStatus, soundEnabled, showNotificationMessage, startCountdown, fetchBreakStatus, trackBreakStart]);
 
   // ─── HANDLE END BREAK ────────────────────────────────────────────────────
   const handleEndBreak = useCallback(async (breakItem) => {
@@ -509,13 +532,17 @@ const BreakNotification = () => {
   if (authUser?.role !== 'Employee') return null;
 
   return (
-    <>
-      {/* ─── BREAK SELECTOR BUTTONS ────────────────────────────────────────── */}
-      <div className="fixed bottom-4 left-4 z-40 flex flex-col gap-2">
-        <div className="bg-white rounded-xl shadow-lg border border-gray-100 p-2">
-          <p className="text-xs font-semibold text-gray-500 px-2 pb-1">Break</p>
-          {availableBreaks.length === 0 ? (
-            <p className="text-xs text-gray-400 px-2 py-1">No breaks available</p>
+    <div className="employee-break-tools" role="group" aria-label="Break and sound controls">
+      <div className="employee-break-options">
+        <div className="flex items-center gap-2">
+          {breakStatusLoading ? (
+            <span role="status">Checking break availability…</span>
+          ) : breakStatusError ? (
+            <span role="alert" className="text-red-700">{breakStatusError}</span>
+          ) : !attendanceActive ? (
+            <span>Mark attendance before starting a break.</span>
+          ) : availableBreaks.length === 0 ? (
+            <span className="flex items-center gap-2"><Coffee size={16} />No breaks available</span>
           ) : (
             availableBreaks.map((breakItem) => {
               const fullBreak = BREAKS.find(b => b.id === breakItem.type);
@@ -525,7 +552,7 @@ const BreakNotification = () => {
                 <button
                   key={breakItem.type}
                   onClick={() => handleBreakSelect(fullBreak || { id: breakItem.type, label: breakItem.label })}
-                  disabled={isUpdatingStatus}
+                  disabled={isUpdatingStatus || !attendanceActive || breakStatusLoading || Boolean(breakStatusError)}
                   className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-all w-full ${isActive
                     ? `${fullBreak?.buttonColor || 'bg-indigo-500'} text-white`
                     : 'hover:bg-gray-100 text-gray-700'
@@ -550,10 +577,10 @@ const BreakNotification = () => {
         </div>
       </div>
 
-      {/* ─── FLOATING NOTIFICATION ──────────────────────────────────────────── */}
+      {/* ─── BREAK NOTIFICATION ──────────────────────────────────────────── */}
       {showNotification && !showPopup && (
         <div
-          className={`fixed top-6 left-1/2 -translate-x-1/2 z-[60] w-[calc(100%-2rem)] max-w-md p-4 rounded-2xl border shadow-2xl text-white ${notificationType === 'break'
+          className={`employee-break-notice p-3 rounded-xl border text-white ${notificationType === 'break'
             ? activeBreak?.id === 'breakfast'
               ? 'bg-gradient-to-r from-amber-500 via-orange-500 to-yellow-500 text-white border-amber-400 shadow-amber-500/20'
               : activeBreak?.id === 'lunch'
@@ -563,9 +590,6 @@ const BreakNotification = () => {
               ? 'bg-gradient-to-r from-red-650 to-rose-600 border-red-400 shadow-red-500/20'
               : 'bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white border-purple-400 shadow-purple-500/20'
             }`}
-          style={{
-            animation: 'slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards'
-          }}
           role="alert"
         >
           <div className="flex items-start justify-between gap-3">
@@ -594,7 +618,7 @@ const BreakNotification = () => {
                     </h4>
                     <p className="text-sm opacity-90 flex items-center gap-2 mt-1">
                       <span className="inline-block w-2.5 h-2.5 rounded-full bg-white animate-pulse" />
-                      Status: {activeBreak.label} (Offline)
+                      Status: On break · {activeBreak.label}
                     </p>
                     {soundEnabled && !audioError && (
                       <p className="text-xs opacity-75 mt-0.5 flex items-center gap-1">
@@ -615,6 +639,7 @@ const BreakNotification = () => {
             </div>
             <button
               onClick={dismissNotification}
+              aria-label="Dismiss break notification"
               className="p-1 hover:bg-white/20 rounded-lg transition-colors text-white"
             >
               <X size={16} />
@@ -634,52 +659,26 @@ const BreakNotification = () => {
         onClosePopup={() => setShowPopup(false)}
       />
 
-      {/* ─── PERSISTENT BREAK STATUS BANNER (TOP CENTER) ────────────────────── */}
       {isBreakActive && activeBreak && (
-        <div
-          className={`fixed top-6 left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 px-5 py-2.5 rounded-full border shadow-2xl text-white ${activeBreak.id === 'breakfast'
-            ? 'bg-gradient-to-r from-amber-500 via-orange-500 to-yellow-500 border-amber-400 shadow-amber-500/20'
-            : activeBreak.id === 'lunch'
-              ? 'bg-gradient-to-r from-orange-600 via-red-500 to-amber-500 border-orange-400 shadow-orange-500/20'
-              : 'bg-gradient-to-r from-indigo-500 via-blue-600 to-sky-500 border-indigo-400 shadow-indigo-500/20'
-            }`}
-          style={{
-            animation: 'slideDown 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards'
-          }}
-        >
-          <span className="flex h-2.5 w-2.5 relative">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white"></span>
-          </span>
-          <span className="font-semibold text-sm tracking-wide">
-            On Break: {activeBreak.label}
-          </span>
-          <span className="text-xs bg-white/20 px-2 py-0.5 rounded-full font-mono font-bold">
-            {breakCountdown !== null && formatCountdown(breakCountdown)}
-          </span>
-        </div>
+        <span className="employee-break-countdown">
+          {activeBreak.label} · {breakCountdown !== null && formatCountdown(breakCountdown)}
+        </span>
       )}
 
-      {/* ─── SOUND TOGGLE BUTTON ────────────────────────────────────────────── */}
       <button
+        type="button"
         onClick={toggleSound}
-        className={authUser?.role === 'Employee'
-          ? 'employee-sound-control'
-          : `fixed bottom-4 right-4 z-40 p-3 rounded-full shadow-lg transition-colors ${soundEnabled
-            ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-            : 'bg-gray-600 hover:bg-gray-700 text-white'
-          }`}
+        className="employee-sound-control"
         title={soundEnabled ? 'Sound On' : 'Sound Off'}
-        data-tooltip={soundEnabled ? 'Sound On' : 'Sound Off'}
         aria-label={soundEnabled ? 'Turn sound off' : 'Turn sound on'}
         aria-pressed={soundEnabled}
       >
-        {soundEnabled ? <Volume2 size={20} /> : <VolumeX size={20} />}
+        {soundEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
       </button>
 
       {/* ─── TICK-TOCK VISUAL INDICATOR ─────────────────────────────────────── */}
       {isBreakActive && soundEnabled && !audioError && (
-        <div className="fixed bottom-28 left-4 z-40 text-gray-400 text-xs flex items-center gap-1">
+        <div className="text-slate-600 text-xs flex items-center gap-1">
           <span className="inline-block w-1.5 h-1.5 rounded-full bg-green-500" />
           Tick-tock
         </div>
@@ -687,43 +686,13 @@ const BreakNotification = () => {
 
       {/* ─── AUDIO ERROR INDICATOR ──────────────────────────────────────────── */}
       {audioError && (
-        <div className="fixed bottom-32 left-4 z-40 text-red-500 text-xs flex items-center gap-1 bg-red-50 px-2 py-1 rounded-lg border border-red-200">
+        <div className="text-red-700 text-xs flex items-center gap-1 bg-red-50 px-2 py-1 rounded-lg border border-red-200">
           <AlertCircle size={12} />
           Click anywhere to enable audio
         </div>
       )}
 
-      {/* ─── CSS ANIMATIONS USING STYLE TAG ──────────────────────────────────── */}
-      <style>{`
-        @keyframes slideIn {
-          from {
-            transform: translateX(100%);
-            opacity: 0;
-          }
-          to {
-            transform: translateX(0);
-            opacity: 1;
-          }
-        }
-        @keyframes slideDown {
-          from {
-            transform: translate(-50%, -150%);
-            opacity: 0;
-          }
-          to {
-            transform: translate(-50%, 0);
-            opacity: 1;
-          }
-        }
-        .animate-pulse {
-          animation: pulse 1.5s ease-in-out infinite;
-        }
-        @keyframes pulse {
-          0%, 100% { opacity: 1; }
-          50% { opacity: 0.5; }
-        }
-      `}</style>
-    </>
+    </div>
   );
 };
 

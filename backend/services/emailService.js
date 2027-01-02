@@ -128,7 +128,7 @@ export const sendEmail = async ({ to, subject, htmlContent }) => {
 
   const mailSubject = String(subject).trim();
 
-  if (process.env.EMAIL_ENABLED === "false") {
+  if (process.env.EMAIL_ENABLED !== "true") {
     console.log(`[EMAIL SIMULATED] To: ${recipient} | Subject: ${mailSubject}`);
     return {
       success: true,
@@ -346,16 +346,32 @@ export const sendPerformanceReviewEmail = async ({
  * Verifies Gmail SMTP credentials. Used by GET /api/notifications/email-status.
  */
 export const verifyEmailConnection = async () => {
+  if (process.env.EMAIL_ENABLED !== "true") {
+    return {
+      ok: null,
+      checked: false,
+      message: "Email service disabled; SMTP connection was not checked.",
+    };
+  }
+
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    return {
+      ok: false,
+      checked: false,
+      message: "Email credentials are not configured.",
+    };
+  }
+
   try {
-    if (process.env.EMAIL_ENABLED === "false") {
-      return { ok: true, message: "Email service disabled (simulated mode)" };
-    }
-    getEmailCredentials();
     const transport = getTransporter();
     await transport.verify();
-    return { ok: true, message: "Gmail connection verified" };
-  } catch (error) {
-    return { ok: false, message: error.message };
+    return { ok: true, checked: true, message: "SMTP connection verified." };
+  } catch {
+    return {
+      ok: false,
+      checked: true,
+      message: "SMTP connection could not be verified.",
+    };
   }
 };
 

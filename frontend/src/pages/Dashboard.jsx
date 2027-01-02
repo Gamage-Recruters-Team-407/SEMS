@@ -1,18 +1,14 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Outlet, useNavigate, Link } from "react-router-dom";
-import { Menu, X, LogOut, CheckCircle, AlertCircle, Clock } from "lucide-react";
-import Sidebar from "../components/common/Sidebar";
-import BreakNotification from "../components/common/BreakNotification";
+import { Outlet, useNavigate } from "react-router-dom";
+import { CheckCircle, AlertCircle, Clock } from "lucide-react";
+import AdminWorkspaceLayout from "../components/admin/AdminWorkspaceLayout";
 import EmployeeWorkspaceLayout from "../components/employee/EmployeeWorkspaceLayout";
 import { useAuth } from "../context/AuthContext";
 import { useEmployeeProfile } from "../hooks/useEmployeeProfile";
 import API from "../services/api";
+import { formatCompanyDate, formatCompanyTime, getCompanySeconds } from "../utils/companyTime";
 
 const Dashboard = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return window.innerWidth >= 1024;
-  });
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const {
@@ -32,25 +28,29 @@ const Dashboard = () => {
   const [isAttendanceMarked, setIsAttendanceMarked] = useState(false);
   const [attendanceTime, setAttendanceTime] = useState(null);
   const [attendanceStatusText, setAttendanceStatusText] = useState(null);
+  const [arrivalStatus, setArrivalStatus] = useState(null);
+  const [hasCheckedOut, setHasCheckedOut] = useState(false);
+  const [checkOutTime, setCheckOutTime] = useState(null);
+  const [now, setNow] = useState(() => new Date());
+  const [serverTimeReady, setServerTimeReady] = useState(false);
 
   // ─── REFS ──────────────────────────────────────────────────────────────────
   const isMountedRef = useRef(true);
   const fetchAttendanceRef = useRef(null);
+  const serverClockOffsetRef = useRef(0);
+  const cutoffLogoutStartedRef = useRef(false);
+  const [checkoutDialogOpen, setCheckoutDialogOpen] = useState(false);
+  const checkoutDialogRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = checkoutDialogRef.current;
+    if (!dialog) return;
+    if (checkoutDialogOpen && !dialog.open) dialog.showModal();
+    if (!checkoutDialogOpen && dialog.open) dialog.close();
+  }, [checkoutDialogOpen]);
 
   // Check if user is Employee (not Admin or HR)
   const isEmployee = user?.role === "Employee";
-  const isAdminOrHR = user?.role === "Admin" || user?.role === "HR";
-
-  useEffect(() => {
-    const handleResize = () => {
-      setSidebarOpen(window.innerWidth >= 1024);
-    };
-
-    handleResize();
-    window.addEventListener("resize", handleResize);
-
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
 
   // ─── STORAGE ─────────────────────────────────
   let storedUser = {};
@@ -71,43 +71,7 @@ const Dashboard = () => {
     console.error("Failed to parse user data from storage:", e);
   }
 
-  const employeeFullName = employee
-    ? [employee.firstName, employee.lastName].filter(Boolean).join(" ").trim()
-    : "";
-
-  const userName =
-    (user?.role === "Employee" && employeeFullName) ||
-    user?.name ||
-    storedUser.name ||
-    "User";
-
-  const userRole =
-    user?.role === "Employee"
-      ? employee?.designation || employee?.department || user?.role || storedUser.role || "Employee"
-      : user?.role || storedUser.role || "Employee";
-
   const isLoggedIn = !!(user || storedUser?.email);
-
-  // Avatar 
-  const initials = userName
-    ? userName
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .toUpperCase()
-      .slice(0, 2)
-    : "U";
-
-  // ─── PROFILE PICTURE ──────────────────────────────────────────────────────
-  const getProfilePhotoUrl = (photoPath) => {
-    if (!photoPath) return null;
-    if (photoPath.startsWith("http://") || photoPath.startsWith("https://")) {
-      return photoPath;
-    }
-    const baseUrl = import.meta.env.VITE_API_URL?.replace("/api", "") || "http://localhost:5000";
-    return `${baseUrl}/${photoPath}`;
-  };
-  const profilePicture = getProfilePhotoUrl(employee?.profilePhoto);
 
   // ─── FETCH TODAY'S ATTENDANCE ──────────────────────────────────────────────
   const fetchTodayAttendance = useCallback(async () => {
@@ -116,25 +80,36 @@ const Dashboard = () => {
     try {
       const response = await API.get("/attendance/today");
       const data = response.data?.data || response.data || {};
-
-      console.log('📋 Attendance data:', data);
+      const serverTimestamp = Date.parse(response.data?.serverTime);
+      if (Number.isFinite(serverTimestamp)) {
+        serverClockOffsetRef.current = serverTimestamp - Date.now();
+        setNow(new Date(serverTimestamp));
+        setServerTimeReady(true);
+      }
 
       if (data && data.status) {
         const hasCheckedIn = !!data.checkInTime;
         setIsAttendanceMarked(hasCheckedIn);
         setAttendanceTime(data.checkInTime || null);
         setAttendanceStatusText(data.status || null);
+        setArrivalStatus(data.arrivalStatus || null);
+        setHasCheckedOut(!!data.checkOutTime);
+        setCheckOutTime(data.checkOutTime || null);
 
-        console.log(`✅ Attendance status: ${hasCheckedIn ? 'Marked' : 'Not marked'}`);
-        console.log(`   Status: ${data.status || 'N/A'}, Time: ${data.checkInTime || 'N/A'}`);
       } else {
         setIsAttendanceMarked(false);
         setAttendanceTime(null);
         setAttendanceStatusText(null);
+        setArrivalStatus(null);
+        setHasCheckedOut(false);
+        setCheckOutTime(null);
       }
     } catch (error) {
       console.error("Failed to fetch attendance:", error);
-      setIsAttendanceMarked(false);
+      setAttendanceMessage({
+        type: "error",
+        text: "Unable to verify your attendance or Sri Lanka time. Please try again.",
+      });
     }
   }, []);
 
@@ -145,29 +120,19 @@ const Dashboard = () => {
 
   // ─── CHECK LOGIN TIME RESTRICTIONS ────────────────────────────────────────
   const canLogin = () => {
-    const now = new Date();
-    const hours = now.getHours();
-    const minutes = now.getMinutes();
-    const timeInMinutes = hours * 60 + minutes;
-
-    const loginStart = 8 * 60 + 30;
-    const loginEnd = 17 * 60 + 30;
-
-    return timeInMinutes >= loginStart && timeInMinutes <= loginEnd;
+    const seconds = getCompanySeconds(now);
+    return seconds >= 8 * 3600 + 30 * 60 && seconds < 17 * 3600 + 30 * 60;
   };
 
   // ─── GET TIME STATUS ──────────────────────────────────────────────────────
   const getTimeStatus = () => {
-    const now = new Date();
-    const hours = now.getHours();
-    const minutes = now.getMinutes();
-    const timeInMinutes = hours * 60 + minutes;
+    const timeInSeconds = getCompanySeconds(now);
 
-    if (timeInMinutes < 8 * 60 + 30) {
-      return { status: "before", message: "Working hours start at 8:30 AM" };
-    } else if (timeInMinutes > 17 * 60 + 30) {
+    if (timeInSeconds < 8 * 3600 + 30 * 60) {
+      return { status: "before", message: "Check-in becomes available at 8:30 AM" };
+    } else if (timeInSeconds >= 17 * 3600 + 30 * 60) {
       return { status: "after", message: "Working hours ended at 5:30 PM" };
-    } else if (timeInMinutes <= 9 * 60 + 30) {
+    } else if (timeInSeconds <= 9 * 3600 + 30 * 60) {
       return { status: "on-time", message: "✅ On time" };
     } else {
       return { status: "late", message: "⚠️ Late" };
@@ -201,44 +166,39 @@ const Dashboard = () => {
     setAttendanceMessage(null);
 
     try {
-      const now = new Date();
-      const hours = now.getHours();
-      const minutes = now.getMinutes();
-      const timeInMinutes = hours * 60 + minutes;
+      const current = new Date();
+      const timeInSeconds = getCompanySeconds(current);
+      const startTime = 8 * 3600 + 30 * 60;
+      const endTime = 17 * 3600 + 30 * 60;
 
-      const startTime = 8 * 60 + 30;
-      const endTime = 17 * 60 + 30;
-
-      if (timeInMinutes < startTime || timeInMinutes > endTime) {
+      if (timeInSeconds < startTime || timeInSeconds >= endTime) {
         setAttendanceMessage({
           type: "error",
-          text: `⏰ Attendance can only be marked between 8:30 AM and 5:30 PM. Current time: ${now.toLocaleTimeString()}`
+          text: "Attendance can only be marked from 8:30 AM until 5:30 PM Sri Lanka time.",
         });
         setAttendanceLoading(false);
         return;
       }
 
-      const onTimeLimit = 9 * 60 + 30;
-      const isOnTime = timeInMinutes <= onTimeLimit;
+      const onTimeLimit = 9 * 3600 + 30 * 60;
+      const isOnTime = timeInSeconds <= onTimeLimit;
       const statusText = isOnTime ? "Present" : "Late";
 
-      const response = await API.post("/attendance/mark", {
-        employeeId: user._id || storedUser._id,
-        email: user.email || storedUser.email,
-        date: new Date().toISOString().split("T")[0],
-      });
-
-      const data = response.data || response;
+      const response = await API.post("/attendance/mark");
+      const data = response.data?.data || response.data || response;
 
       if (data.success || data.status) {
         setIsAttendanceMarked(true);
-        setAttendanceTime(data.checkInTime || now.toLocaleTimeString());
+        setAttendanceTime(data.checkInTime || null);
         setAttendanceStatusText(data.status || statusText);
+        setArrivalStatus(data.arrivalStatus || data.status || statusText);
+        setHasCheckedOut(false);
 
         setAttendanceMessage({
-          type: data.status === "Late" ? "warning" : "success",
-          text: `${data.status === "Late" ? "⚠️" : "✅"} Attendance marked: ${data.status || statusText} at ${data.checkInTime || now.toLocaleTimeString()}`,
+          type: (data.arrivalStatus || data.status) === "Late" ? "warning" : "success",
+          text: `Attendance marked: ${data.arrivalStatus || data.status || statusText} at ${data.checkInTime || "server time"}`,
         });
+        window.dispatchEvent(new Event("sems:attendance-updated"));
         fetchTodayAttendance();
       } else {
         setAttendanceMessage({
@@ -267,44 +227,20 @@ const Dashboard = () => {
     }
   };
 
-  // ─── CHECK IF LOGOUT REQUIRED ──────────────────────────────────────────────
-  const shouldLogout = () => {
-    const now = new Date();
-    const hours = now.getHours();
-    const minutes = now.getMinutes();
-    const timeInMinutes = hours * 60 + minutes;
-    const logoutTime = 17 * 60 + 30;
-    return timeInMinutes > logoutTime;
-  };
-
-  // ─── AUTO LOGOUT HANDLER ──────────────────────────────────────────────────
-  const handleAutoLogout = useCallback(async () => {
-    try {
-      if (logout) {
-        await logout();
-      }
-    } catch (err) {
-      console.error("Auto logout failed:", err);
-    } finally {
-      localStorage.removeItem("user");
-      localStorage.removeItem("token");
-      localStorage.removeItem("attendanceId");
-      sessionStorage.removeItem("user");
-      sessionStorage.removeItem("token");
-      navigate("/login", { replace: true });
-    }
-  }, [logout, navigate]);
-
-  // ─── TICKING CLOCK EFFECT ──────────────────────────────────────────────────
+  // ─── SERVER-ENFORCED SESSION CHECK ────────────────────────────────────────
   useEffect(() => {
-    const timer = setInterval(() => {
-      if (shouldLogout() && isLoggedIn && !isAdminOrHR) {
-        handleAutoLogout();
-      }
-    }, 1000);
-
+    if (!isEmployee || !isLoggedIn) return undefined;
+    const verifySession = () => {
+      API.get("/auth/me").catch((error) => {
+        if (!error.response) {
+          console.error("Could not verify employee session with the server.", error);
+        }
+      });
+    };
+    verifySession();
+    const timer = setInterval(verifySession, 30 * 1000);
     return () => clearInterval(timer);
-  }, [isLoggedIn, isAdminOrHR, handleAutoLogout]);
+  }, [isEmployee, isLoggedIn]);
 
   // ─── EFFECT: FETCH ATTENDANCE ON MOUNT ─────────────────────────────────────
   useEffect(() => {
@@ -322,7 +258,26 @@ const Dashboard = () => {
     };
   }, []);
 
-  // ─── EFFECT: REFETCH WHEN LOGIN STATE CHANGES OR AUTO CHECK-IN COMPLETES ───
+  useEffect(() => {
+    const clockTimer = setInterval(
+      () => setNow(new Date(Date.now() + serverClockOffsetRef.current)),
+      1000
+    );
+    return () => clearInterval(clockTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!isEmployee || !isLoggedIn || !serverTimeReady) return;
+    if (getCompanySeconds(now) < 17 * 3600 + 30 * 60) return;
+    if (cutoffLogoutStartedRef.current) return;
+
+    cutoffLogoutStartedRef.current = true;
+    logout().finally(() =>
+      navigate("/login?error=EMPLOYEE_WORKING_HOURS_ENDED", { replace: true })
+    );
+  }, [isEmployee, isLoggedIn, serverTimeReady, now, logout, navigate]);
+
+  // ─── EFFECT: REFETCH WHEN LOGIN STATE CHANGES ─────────────────────────────
   useEffect(() => {
     if (isLoggedIn && fetchAttendanceRef.current) {
       const timerId = setTimeout(() => {
@@ -331,21 +286,37 @@ const Dashboard = () => {
         }
       }, 0);
 
-      const onCheckedIn = () => {
-        if (isMountedRef.current && fetchAttendanceRef.current) {
-          fetchAttendanceRef.current();
-        }
-      };
-      window.addEventListener("attendance-checked-in", onCheckedIn);
-
       return () => {
         clearTimeout(timerId);
-        window.removeEventListener("attendance-checked-in", onCheckedIn);
       };
     }
   }, [isLoggedIn]);
 
   // ─── LOGOUT HANDLER ────────────────────────────────────────────────────────
+  const handleEarlyCheckout = async () => {
+    setAttendanceLoading(true);
+    try {
+      const response = await API.post("/attendance/check-out");
+      const data = response.data?.data || response.data;
+      setHasCheckedOut(true);
+      setAttendanceStatusText("Half-Day");
+      setCheckOutTime(data?.checkOutTime || null);
+      setAttendanceMessage({
+        type: "success",
+        text: "Early checkout successful. Attendance marked as half day.",
+      });
+      await logout({ notifyServer: false });
+      navigate("/login?error=EARLY_CHECKOUT_RESTRICTION", { replace: true });
+    } catch (error) {
+      setAttendanceMessage({
+        type: "error",
+        text: error.response?.data?.message || "Checkout failed. You remain logged in.",
+      });
+    } finally {
+      setAttendanceLoading(false);
+    }
+  };
+
   const handleLogout = async () => {
     try {
       if (logout) {
@@ -369,12 +340,16 @@ const Dashboard = () => {
 
     const timeStatus = getTimeStatus();
     const loginAllowed = canLogin();
-    const logoutRequired = shouldLogout();
 
-    if (logoutRequired) {
+    if (getCompanySeconds(now) >= 17 * 3600 + 30 * 60) {
       return (
         <div className="employee-workspace-attendance" aria-label="Attendance status">
           <span className="employee-workspace-attendance__label">Attendance</span>
+          <span className="employee-workspace-attendance__hint">
+            {serverTimeReady
+              ? formatCompanyTime(now)
+              : "Verifying Sri Lanka time…"}
+          </span>
           <span className="employee-workspace-attendance__state employee-workspace-attendance__state--ended">
             <AlertCircle size={13} aria-hidden="true" />
             Working hours ended
@@ -383,11 +358,17 @@ const Dashboard = () => {
       );
     }
 
-    const isLate = attendanceStatusText === "Late";
+    const isLate = arrivalStatus === "Late" || attendanceStatusText === "Late";
+    const isHalfDay = attendanceStatusText === "Half-Day";
 
     return (
       <div className="employee-workspace-attendance" aria-label="Attendance status">
         <span className="employee-workspace-attendance__label">Attendance</span>
+        <span className="employee-workspace-attendance__hint">
+          {serverTimeReady
+            ? `${formatCompanyDate(now)} · ${formatCompanyTime(now)}`
+            : "Verifying Sri Lanka time…"}
+        </span>
         {isAttendanceMarked ? (
           <>
             <span
@@ -402,12 +383,59 @@ const Dashboard = () => {
               ) : (
                 <CheckCircle size={13} aria-hidden="true" />
               )}
-              {isLate ? "Late" : "Present"}
+              <dialog
+                ref={checkoutDialogRef}
+                className="employee-checkout-dialog"
+                aria-labelledby="employee-checkout-title"
+                onCancel={(event) => {
+                  event.preventDefault();
+                  setCheckoutDialogOpen(false);
+                }}
+                onClose={() => setCheckoutDialogOpen(false)}
+              >
+                <div className="employee-checkout-dialog__content">
+                  <h2 id="employee-checkout-title">Confirm early checkout</h2>
+                  <p>
+                    Checking out now will mark today as a Half Day, finalize any active
+                    break and sign you out. You cannot log in again today; access resumes
+                    on the next eligible day at 8:00 AM Sri Lanka time.
+                  </p>
+                  <div className="employee-checkout-dialog__actions">
+                    <button
+                      type="button"
+                      className="employee-checkout-dialog__cancel"
+                      onClick={() => setCheckoutDialogOpen(false)}
+                      disabled={attendanceLoading}
+                    >
+                      Keep working
+                    </button>
+                    <button
+                      type="button"
+                      className="employee-checkout-dialog__confirm"
+                      onClick={() => {
+                        setCheckoutDialogOpen(false);
+                        handleEarlyCheckout();
+                      }}
+                      disabled={attendanceLoading}
+                    >
+                      {attendanceLoading ? "Signing out…" : "Check out and sign out"}
+                    </button>
+                  </div>
+                </div>
+              </dialog>
+              {isHalfDay ? "Half Day" : isLate ? "Late" : attendanceStatusText || "Present"}
             </span>
             <span className="employee-workspace-attendance__time">
               <Clock size={13} aria-hidden="true" />
               {attendanceTime || "Not provided"}
             </span>
+            {hasCheckedOut && checkOutTime && (
+              <span className="employee-workspace-attendance__time">
+                <Clock size={13} aria-hidden="true" />
+                Checked out {checkOutTime}
+                {isLate && isHalfDay ? " · Late arrival" : ""}
+              </span>
+            )}
           </>
         ) : (
           <>
@@ -420,15 +448,21 @@ const Dashboard = () => {
               Not marked
             </span>
             <span className="employee-workspace-attendance__hint">
-              {timeStatus.message.replace(/^[^A-Za-z]+/, "").trim()}
+              {serverTimeReady
+                ? timeStatus.message.replace(/^[^A-Za-z]+/, "").trim()
+                : "Attendance controls unlock after server time is verified."}
             </span>
           </>
         )}
 
+        <span className="employee-workspace-attendance__hint">
+          Login 8:00 AM · Check-in 8:30 AM · On time through 9:30 AM · End 5:30 PM (Sri Lanka)
+        </span>
+
         {!isAttendanceMarked && (
           <button
             onClick={markAttendance}
-            disabled={attendanceLoading || !loginAllowed}
+            disabled={attendanceLoading || !serverTimeReady || !loginAllowed}
             type="button"
             className="employee-workspace-attendance__check-in"
             aria-label="Mark attendance"
@@ -437,11 +471,24 @@ const Dashboard = () => {
           </button>
         )}
 
+        {isAttendanceMarked && !hasCheckedOut && (
+          <button
+            onClick={handleEarlyCheckout}
+            onClick={() => setCheckoutDialogOpen(true)}
+            disabled={attendanceLoading}
+            type="button"
+            className="employee-workspace-attendance__check-in"
+            aria-label="Check out"
+          >
+            {attendanceLoading ? "Checking out..." : "Check Out"}
+          </button>
+        )}
+
         {attendanceMessage && (
           <div
             className={`employee-workspace-attendance__message employee-workspace-attendance__message--${attendanceMessage.type}`}
-            role="status"
-            aria-live="polite"
+            role={attendanceMessage.type === "error" ? "alert" : "status"}
+            aria-live={attendanceMessage.type === "error" ? "assertive" : "polite"}
           >
             {attendanceMessage.text}
           </div>
@@ -461,6 +508,14 @@ const Dashboard = () => {
         <Outlet
           context={{
             employee,
+            now,
+            serverTimeReady,
+            attendance: {
+              status: attendanceStatusText,
+              arrivalStatus,
+              checkInTime: attendanceTime,
+              checkOutTime,
+            },
             profileLoading,
             profileError,
             refetchProfile,
@@ -471,87 +526,9 @@ const Dashboard = () => {
   }
 
   return (
-    <div className="flex h-screen bg-gray-100 overflow-hidden">
-      <Sidebar
-        isOpen={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
-        toggle={() => setSidebarOpen((prev) => !prev)}
-      />
-
-      <div className="flex-1 flex flex-col overflow-hidden min-w-0">
-        {/* ─── HEADER / NAVBAR SECTION ──────────────────────────────────────── */}
-        <header className="bg-white shadow-sm z-10 px-4 sm:px-6 h-11 sm:h-12 flex items-center justify-between flex-shrink-0">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="lg:hidden p-1 hover:bg-gray-100 rounded-lg"
-            >
-              {sidebarOpen ? <X size={18} /> : <Menu size={18} />}
-            </button>
-
-            <h1 className="text-base sm:text-lg font-bold text-gray-800 truncate">Dashboard</h1>
-          </div>
-
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-shrink-0">
-            {isLoggedIn ? (
-              <>
-                {/* ─── USER PROFILE SECTION ──────────────────────────────────── */}
-                <div className="flex items-center gap-2">
-                  <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-gradient-to-r from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold text-[11px] sm:text-xs select-none ring-2 ring-indigo-100 flex-shrink-0">
-                    {profilePicture ? (
-                      <img
-                        src={profilePicture}
-                        alt="Profile"
-                        className="w-full h-full rounded-full object-cover"
-                      />
-                    ) : (
-                      initials
-                    )}
-                  </div>
-
-                  <div className="text-right hidden sm:block leading-tight">
-                    <p className="font-semibold text-gray-800 text-xs">{userName}</p>
-                    <p className="text-[10px] text-gray-500">{userRole}</p>
-                  </div>
-                </div>
-
-                {/* ─── ATTENDANCE MARK BUTTON - Only for Employees ────────────── */}
-                {isEmployee && (
-                  <div className="hidden lg:block">
-                    {renderAttendanceSection()}
-                  </div>
-                )}
-
-                <button
-                  onClick={handleLogout}
-                  title="Sign out"
-                  className="flex items-center gap-1 text-xs text-gray-500 hover:text-red-600 hover:bg-red-50 px-2 py-1 rounded-md transition"
-                >
-                  <LogOut size={15} />
-                  <span className="hidden sm:inline">Logout</span>
-                </button>
-              </>
-            ) : (
-              <Link
-                to="/login"
-                className="bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-xs font-medium"
-              >
-                Sign In
-              </Link>
-            )}
-          </div>
-        </header>
-
-        {/* ─── MOBILE ATTENDANCE SECTION - Only for Employees ────────────────── */}
-        {/* ─── MAIN CONTENT AREA ────────────────────────────────────────────── */}
-        <main className="flex-1 overflow-auto p-4 sm:p-6 min-w-0">
-          <Outlet />
-        </main>
-      </div>
-
-      {/* ─── BREAK NOTIFICATION COMPONENT ────────────────────────────────────── */}
-      <BreakNotification />
-    </div>
+    <AdminWorkspaceLayout user={user} onSignOut={handleLogout}>
+      <Outlet />
+    </AdminWorkspaceLayout>
   );
 };
 

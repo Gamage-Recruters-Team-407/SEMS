@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import API from "../services/api";
+import { getCompanyDateKey, getCompanySeconds } from "../utils/companyTime";
 import {
   Calendar,
   Search,
@@ -35,17 +36,22 @@ const DEPARTMENTS = [
   "PM",
 ];
 
+const REPORT_STATUS_CLASSES = {
+  Pending: "report-status-pending",
+  Missed: "report-status-missed",
+  "Before joining": "report-status-prior",
+  "Not applicable": "report-status-na",
+  "Not due": "report-status-na",
+  "Checking eligibility": "report-status-pending",
+  "Not verified": "report-status-unverified",
+};
+
 const DailyReports = () => {
-  const getLocalDateString = () => {
-    const today = new Date();
-    const offset = today.getTimezoneOffset();
-    const localDate = new Date(today.getTime() - offset * 60 * 1000);
-    return localDate.toISOString().split("T")[0];
-  };
+  const getLocalDateString = () => getCompanyDateKey(new Date());
 
   // Helper to calculate Saturday to Friday cycle for any reference date
-  const getLastSaturdayToFridayRange = (refDateStr) => {
-    if (!refDateStr) refDateStr = getLocalDateString();
+  const getLastSaturdayToFridayRange = useCallback((refDateStr) => {
+    if (!refDateStr) refDateStr = getCompanyDateKey(new Date());
     const [year, month, day] = refDateStr.split("-").map(Number);
     const d = new Date(year, month - 1, day);
     const dayOfWeek = d.getDay(); // 0: Sun, 1: Mon, ..., 5: Fri, 6: Sat
@@ -70,7 +76,7 @@ const DailyReports = () => {
       startLabel: start.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
       endLabel: end.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
     };
-  };
+  }, []);
 
   const [date, setDate] = useState(getLocalDateString());
   const [viewMode, setViewMode] = useState("daily"); // "daily" | "7days" | "all"
@@ -94,7 +100,10 @@ const DailyReports = () => {
 
   // All employees list
   const [allEmployees, setAllEmployees] = useState([]);
-  const [employeesLoading, setEmployeesLoading] = useState(false);
+  const [employeesLoading, setEmployeesLoading] = useState(true);
+  const [approvedLeaves, setApprovedLeaves] = useState([]);
+  const [leaveEligibilityLoading, setLeaveEligibilityLoading] = useState(true);
+  const [leaveEligibilityError, setLeaveEligibilityError] = useState("");
 
   // States for submission status modal (for daily view)
   const [isSubModalOpen, setIsSubModalOpen] = useState(false);
@@ -117,9 +126,30 @@ const DailyReports = () => {
     }
   }, []);
 
+  const fetchLeaveEligibility = useCallback(async () => {
+    setLeaveEligibilityLoading(true);
+    setLeaveEligibilityError("");
+    try {
+      const { data } = await API.get("/leaves/all");
+      setApprovedLeaves(
+        Array.isArray(data) ? data.filter((leave) => leave.status === "Approved") : []
+      );
+    } catch (err) {
+      console.error("Could not verify approved leave dates:", err);
+      setApprovedLeaves([]);
+      setLeaveEligibilityError("Approved leave dates could not be verified.");
+    } finally {
+      setLeaveEligibilityLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    fetchAllEmployees();
-  }, [fetchAllEmployees]);
+    const timer = setTimeout(() => {
+      fetchAllEmployees();
+      fetchLeaveEligibility();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [fetchAllEmployees, fetchLeaveEligibility]);
 
   const openSubmissionModal = () => {
     if (allEmployees.length === 0) {
@@ -152,10 +182,11 @@ const DailyReports = () => {
     } finally {
       setLoading(false);
     }
-  }, [viewMode, date]);
+  }, [viewMode, date, getLastSaturdayToFridayRange]);
 
   useEffect(() => {
-    fetchReports();
+    const timer = setTimeout(() => void fetchReports(), 0);
+    return () => clearTimeout(timer);
   }, [fetchReports]);
 
   // ── Date Navigation functions ───────────────────────────────────────────────
@@ -208,20 +239,17 @@ const DailyReports = () => {
     if (allEmployees.length === 0) {
       fetchAllEmployees();
     }
+    fetchLeaveEligibility();
   };
 
-  let totalTasksCount = 0;
   let completedTasksCount = 0;
   let inProgressTasksCount = 0;
-  let pendingTasksCount = 0;
 
   reports.forEach((r) => {
     if (r.tasks && Array.isArray(r.tasks)) {
       r.tasks.forEach((t) => {
-        totalTasksCount++;
         if (t.status === "Completed") completedTasksCount++;
         else if (t.status === "In Progress") inProgressTasksCount++;
-        else pendingTasksCount++;
       });
     }
   });
@@ -313,8 +341,11 @@ const DailyReports = () => {
 
   // Reset pagination on filter or view mode changes
   useEffect(() => {
-    setPage(1);
-    setEmpPage(1);
+    const timer = setTimeout(() => {
+      setPage(1);
+      setEmpPage(1);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [date, viewMode, searchQuery, selectedDept, selectedEmployeeForReports]);
 
   // ── Reports for Selected Employee (Drill-Down) ──────────────────────────────
@@ -393,32 +424,79 @@ const DailyReports = () => {
     setIsModalOpen(false);
   };
 
+  const getDailySubmissionStatus = (employee, report) => {
+    if (report) return "Submitted";
+
+    const joiningDate = String(employee.joiningDate || "").slice(0, 10);
+    if (joiningDate && date < joiningDate) return "Before joining";
+
+    const [year, month, day] = date.split("-").map(Number);
+    const weekday = new Date(year, month - 1, day, 12).getDay();
+    if (weekday === 0 || weekday === 6) return "Not applicable";
+
+    const employeeId = employee._id?.toString();
+    const onApprovedFullDayLeave = approvedLeaves.some((leave) => {
+      const leaveEmployeeId = leave.employee?._id || leave.employee;
+      const category = leave.leaveCategory || (leave.isHalfDay ? "Half Day" : "Full Day");
+      return (
+        leave.status === "Approved"
+        && category === "Full Day"
+        && leaveEmployeeId?.toString() === employeeId
+        && date >= String(leave.startDate || "").slice(0, 10)
+        && date <= String(leave.endDate || leave.startDate || "").slice(0, 10)
+      );
+    });
+    if (onApprovedFullDayLeave) return "Not applicable";
+    if (leaveEligibilityLoading) return "Checking eligibility";
+    if (leaveEligibilityError) return "Not verified";
+
+    const today = getCompanyDateKey(new Date());
+    if (date > today) return "Not due";
+    if (date === today && getCompanySeconds(new Date()) < 17 * 60 * 60) {
+      return "Pending";
+    }
+    return "Missed";
+  };
+
   // Partition employees into submitted and not-submitted lists (for Daily View Submission Modal)
   const submittedEmployees = [];
   const notSubmittedEmployees = [];
 
   allEmployees.forEach((emp) => {
-    const empIdStr = emp._id?.toString();
-    const matchingReport = reports.find((r) => {
-      const rEmpId = r.employeeId?._id || r.employeeId;
-      const rEmpIdStr = typeof rEmpId === "object" ? rEmpId?._id || rEmpId : rEmpId;
-      return rEmpIdStr?.toString() === empIdStr;
+    const employeeId = emp._id?.toString();
+    const matchingReport = reports.find((report) => {
+      const reportEmployeeId = report.employeeId?._id || report.employeeId;
+      const reportEmployeeIdString = typeof reportEmployeeId === "object"
+        ? reportEmployeeId?._id || reportEmployeeId
+        : reportEmployeeId;
+      return reportEmployeeIdString?.toString() === employeeId;
     });
 
     if (matchingReport) {
-      submittedEmployees.push({ ...emp, report: matchingReport });
+      submittedEmployees.push({
+        ...emp,
+        report: matchingReport,
+        reportStatus: "Submitted",
+      });
     } else {
-      notSubmittedEmployees.push(emp);
+      notSubmittedEmployees.push({
+        ...emp,
+        reportStatus: getDailySubmissionStatus(emp, null),
+      });
     }
   });
 
+  const missedReportsCount = notSubmittedEmployees.filter(
+    (employee) => employee.reportStatus === "Missed"
+  ).length;
+
   const filterBySearch = (list) => {
-    if (!subModalSearch) return list;
-    const q = subModalSearch.toLowerCase();
     return list.filter((emp) => {
+      const q = subModalSearch.toLowerCase();
       const fullName = `${emp.firstName || ""} ${emp.lastName || ""}`.toLowerCase();
       const empId = (emp.employeeId || "").toLowerCase();
-      return fullName.includes(q) || empId.includes(q);
+      const searchMatches = !q || fullName.includes(q) || empId.includes(q);
+      return searchMatches && doesEmployeeMatchDept(emp, selectedDept);
     });
   };
 
@@ -428,7 +506,7 @@ const DailyReports = () => {
   const weekRange = getLastSaturdayToFridayRange(date);
 
   return (
-    <div className="space-y-6">
+    <div className="am-reports space-y-5">
       {/* Header Panel */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <div>
@@ -445,14 +523,7 @@ const DailyReports = () => {
               </span>
             )}
           </div>
-          <p className="text-gray-500 mt-1">
-            {viewMode === "daily" &&
-              "Review employee daily submissions, tracked work hours, and task updates."}
-            {viewMode === "7days" &&
-              `Weekly submissions from ${weekRange.startLabel} to ${weekRange.endLabel} (Saturday to Friday).`}
-            {viewMode === "all" &&
-              "Review all submitted historical progress reports across all employees."}
-          </p>
+          {viewMode === "7days" && <p className="text-gray-500">{weekRange.startLabel} – {weekRange.endLabel}</p>}
         </div>
 
         {/* Date Controller & Actions */}
@@ -566,7 +637,7 @@ const DailyReports = () => {
       </div>
 
       {/* Summary Stats Grid */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="am-metrics am-totals">
         <div
           onClick={viewMode === "daily" ? openSubmissionModal : undefined}
           className={`bg-white border border-gray-100 rounded-2xl shadow-sm p-4 ${
@@ -623,14 +694,16 @@ const DailyReports = () => {
 
         <div className="bg-white border border-gray-100 rounded-2xl shadow-sm p-4">
           <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">
-            {viewMode === "daily" ? "Pending Tasks" : "Active Workforce"}
+            {viewMode === "daily" ? "Missed Reports" : "Active Workforce"}
           </p>
           <div className="flex items-center gap-2.5 mt-2">
             <div className="p-2 bg-gray-50 text-gray-600 rounded-lg">
-              {viewMode === "daily" ? <ListTodo size={20} /> : <User size={20} />}
+              {viewMode === "daily" ? <AlertCircle size={20} /> : <User size={20} />}
             </div>
             <p className="text-2xl font-bold text-gray-600">
-              {viewMode === "daily" ? pendingTasksCount : allEmployees.length}
+              {viewMode === "daily"
+                ? employeesLoading || leaveEligibilityLoading ? "—" : missedReportsCount
+                : allEmployees.length}
             </p>
           </div>
         </div>
@@ -688,7 +761,7 @@ const DailyReports = () => {
       {viewMode === "daily" && (
         <>
           {loading ? (
-            <div className="flex flex-col items-center justify-center py-16 space-y-4">
+            <div className="flex flex-col items-center justify-center py-8 space-y-3">
               <RefreshCw size={40} className="text-indigo-600 animate-spin" />
               <p className="text-gray-500 font-medium animate-pulse">Loading daily reports...</p>
             </div>
@@ -928,7 +1001,7 @@ const DailyReports = () => {
       {viewMode !== "daily" && !selectedEmployeeForReports && (
         <>
           {loading || employeesLoading ? (
-            <div className="flex flex-col items-center justify-center py-16 space-y-4">
+            <div className="flex flex-col items-center justify-center py-8 space-y-3">
               <RefreshCw size={40} className="text-indigo-600 animate-spin" />
               <p className="text-gray-500 font-medium animate-pulse">
                 Loading employee cards & {viewMode === "7days" ? "7 days" : "all"} submission data...
@@ -947,7 +1020,7 @@ const DailyReports = () => {
           ) : (
             <>
               {/* Employee Cards Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div className="am-report-grid">
                 {paginatedEmployees.map((emp) => {
                   const empIdStr = emp._id?.toString();
                   const empStats = employeeStatsMap.get(empIdStr) || {
@@ -970,7 +1043,7 @@ const DailyReports = () => {
                         {/* Top Profile Header */}
                         <div className="flex items-start justify-between gap-2 mb-3">
                           <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 rounded-xl bg-gradient-to-tr from-indigo-500 to-indigo-600 text-white font-bold flex items-center justify-center text-base shadow-sm group-hover:scale-105 transition-transform shrink-0">
+                            <div className="w-11 h-11 rounded-xl bg-indigo-600 text-white font-bold flex items-center justify-center text-base shadow-sm group-hover:scale-105 transition-transform shrink-0">
                               {(emp.firstName || "E").charAt(0)}
                             </div>
                             <div className="min-w-0">
@@ -1173,7 +1246,7 @@ const DailyReports = () => {
 
             <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
               <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-indigo-500 to-indigo-600 text-white font-bold flex items-center justify-center text-2xl shadow-sm">
+                <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white font-bold flex items-center justify-center text-2xl shadow-sm">
                   {(selectedEmployeeForReports.firstName || "E").charAt(0)}
                 </div>
                 <div>
@@ -1618,7 +1691,7 @@ const DailyReports = () => {
                     : "border-transparent text-gray-500 hover:text-gray-700"
                 }`}
               >
-                Not Submitted ({notSubmittedEmployees.length})
+                No Submission Yet ({notSubmittedEmployees.length})
               </button>
             </div>
 
@@ -1632,6 +1705,30 @@ const DailyReports = () => {
                 className="w-full px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm bg-white"
               />
             </div>
+
+            <div className="report-status-legend" aria-label="Report status legend">
+              <span className="report-status-pill report-status-submitted">
+                Submitted {submittedEmployees.length}
+              </span>
+              <span className="report-status-pill report-status-pending">
+                Pending {notSubmittedEmployees.filter((employee) => employee.reportStatus === "Pending").length}
+              </span>
+              <span className="report-status-pill report-status-missed">
+                Missed {missedReportsCount}
+              </span>
+              <span className="report-status-pill report-status-prior">
+                Before joining {notSubmittedEmployees.filter((employee) => employee.reportStatus === "Before joining").length}
+              </span>
+              <span className="report-status-pill report-status-na">
+                Not applicable {notSubmittedEmployees.filter((employee) => employee.reportStatus === "Not applicable").length}
+              </span>
+            </div>
+
+            {leaveEligibilityError && (
+              <div className="mx-4 mt-3 tw-alert" role="alert">
+                {leaveEligibilityError} Missing reports are not classified as missed until eligibility can be checked.
+              </div>
+            )}
 
             {/* List Body */}
             <div className="overflow-y-auto max-h-[50vh] p-6">
@@ -1681,7 +1778,7 @@ const DailyReports = () => {
                 )
               ) : (
                 displayNotSubmitted.length === 0 ? (
-                  <p className="text-center text-gray-500 text-sm py-8">All active employees have submitted!</p>
+                  <p className="text-center text-gray-500 text-sm py-8">No additional employee statuses for this date.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-sm text-gray-700">
@@ -1700,12 +1797,8 @@ const DailyReports = () => {
                             <td className="py-3 px-2 font-semibold text-gray-800">{emp.firstName} {emp.lastName}</td>
                             <td className="py-3 px-2 text-gray-500">{emp.department || "—"}</td>
                             <td className="py-3 text-right">
-                              <span className={`px-2.5 py-0.5 text-xs font-semibold rounded-full border ${
-                                emp.status === "On Leave"
-                                  ? "bg-amber-50 border-amber-200 text-amber-700"
-                                  : "bg-red-50 border-red-200 text-red-700"
-                              }`}>
-                                {emp.status === "On Leave" ? "On Leave" : "Pending"}
+                              <span className={`report-status-pill ${REPORT_STATUS_CLASSES[emp.reportStatus] || "report-status-unverified"}`}>
+                                {emp.reportStatus}
                               </span>
                             </td>
                           </tr>

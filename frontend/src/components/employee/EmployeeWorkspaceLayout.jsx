@@ -58,7 +58,7 @@ const EmployeeWorkspaceLayout = ({
 }) => {
   const location = useLocation();
   const { unreadNotifications, activeTasks } = useBadges();
-  const { onlineStatus } = usePresence();
+  const { onlineStatus, wsStatus, breakStatus } = usePresence();
   const [mobileDrawer, setMobileDrawer] = useState({
     pathname: location.pathname,
     open: false,
@@ -144,18 +144,24 @@ const EmployeeWorkspaceLayout = ({
 
   const presenceText = onlineStatus || "Offline";
   const normalizedPresence = presenceText.toLowerCase();
-  const isOnBreak =
+  const isOnBreak = Boolean(breakStatus?.isOnBreak) ||
     normalizedPresence === "on_break" ||
     ["breakfast", "lunch", "tea time"].includes(normalizedPresence);
   const presenceKind = isOnBreak
     ? "break"
-    : normalizedPresence === "offline"
-      ? "offline"
-      : "online";
+    : ["online", "offline", "connecting", "reconnecting", "unavailable"].includes(normalizedPresence)
+      ? normalizedPresence
+      : "unavailable";
   const presenceLabel = isOnBreak ? "On break" : presenceText;
   const presenceDescription = isOnBreak
-    ? `On break${normalizedPresence === "on_break" ? "" : ` · ${presenceText}`}`
+    ? `On break${breakStatus?.currentBreak?.label ? ` · ${breakStatus.currentBreak.label}` : ""}`
     : presenceText;
+  const presenceConnection = {
+    connecting: "Connecting",
+    reconnecting: "Reconnecting",
+    unavailable: "Unavailable",
+    disconnected: "Unavailable",
+  }[wsStatus];
   const visibleUnreadCount =
     unreadNotifications > 99 ? "99+" : unreadNotifications;
   const visibleTaskCount = activeTasks > 99 ? "99+" : activeTasks;
@@ -194,7 +200,7 @@ const EmployeeWorkspaceLayout = ({
                 <img src="/branding/sems-logo.png" alt="" />
               </span>
               <span className="employee-workspace__brand-mark">
-                <img src="/branding/sems-logo.png" alt="" />
+                <img src="/branding/sems-icon.png" alt="" />
               </span>
             </Link>
             <button
@@ -323,6 +329,9 @@ const EmployeeWorkspaceLayout = ({
                   <span aria-hidden="true" />
                   <span>Presence</span>
                   <strong>{presenceLabel}</strong>
+                  {isOnBreak && wsStatus !== "connected" && (
+                    <small>{presenceConnection || "Unavailable"}</small>
+                  )}
                 </div>
               </div>
 
@@ -354,12 +363,13 @@ const EmployeeWorkspaceLayout = ({
           </div>
         </header>
 
+        <BreakNotification />
         <main className="employee-workspace__content">{children}</main>
 
         <footer className="employee-workspace__footer">
           <div className="employee-workspace__footer-brand">
             <span className="employee-workspace__footer-logo">
-              <img src="/branding/sems-logo.png" alt="" />
+              <img src="/branding/sems-icon.png" alt="" />
             </span>
             <span>Smart Employee Management System</span>
           </div>
@@ -369,7 +379,6 @@ const EmployeeWorkspaceLayout = ({
         </footer>
       </div>
 
-      <BreakNotification />
     </div>
   );
 };

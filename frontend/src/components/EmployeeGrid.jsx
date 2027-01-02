@@ -1,8 +1,6 @@
-import {
-  Mail, Phone, Pencil, Trash2, FileText, Eye,
-  DollarSign, Calendar, Building2, Briefcase,
-  UserCheck, UserX, Clock, AlertTriangle,
-} from "lucide-react";
+import { formatPayrollAmount } from "../utils/formatPayrollAmount";
+import { Mail, Wallet, Calendar, Building2, Briefcase } from "lucide-react";
+import { EmployeeActions, RoleBadge, StatusBadge } from "./EmployeeActions";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const AVATAR_COLORS = [
@@ -10,23 +8,18 @@ const AVATAR_COLORS = [
   "bg-orange-500", "bg-teal-500", "bg-cyan-500", "bg-sky-500",
 ];
 
-const STATUS_CONFIG = {
-  Active: { icon: UserCheck, bg: "bg-emerald-50", text: "text-emerald-700", dot: "bg-emerald-500" },
-  Inactive: { icon: UserX, bg: "bg-gray-50", text: "text-gray-600", dot: "bg-gray-400" },
-  "On Leave": { icon: Clock, bg: "bg-amber-50", text: "text-amber-700", dot: "bg-amber-500" },
-  Terminated: { icon: AlertTriangle, bg: "bg-red-50", text: "text-red-700", dot: "bg-red-500" },
-};
+
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const formatSalary = (val) => {
   if (val === undefined || val === null) return "—";
-  return `$${Number(val).toLocaleString()}`;
+  return formatPayrollAmount(val);
 };
 
 const formatDate = (dateStr) => {
   if (!dateStr) return "—";
-  return new Date(dateStr).toLocaleDateString("en-US", {
-    year: "numeric", month: "short", day: "numeric",
+  return new Date(dateStr).toLocaleDateString("en-GB", {
+    year: "numeric", month: "short", day: "2-digit",
   });
 };
 
@@ -36,7 +29,7 @@ const Avatar = ({ name, empId, profilePhoto, size = "large" }) => {
   const colorIndex = empId ? empId.charCodeAt(empId.length - 1) % AVATAR_COLORS.length : 0;
   const color = AVATAR_COLORS[colorIndex];
   const base = import.meta.env.VITE_API_URL?.replace("/api", "") || "http://localhost:5000";
-  const sizeClass = size === "large" ? "w-16 h-16 text-lg" : "w-10 h-10 text-sm";
+  const sizeClass = size === "large" ? "w-12 h-12 text-base" : "w-10 h-10 text-sm";
 
   if (profilePhoto) {
     return (
@@ -60,16 +53,7 @@ const Avatar = ({ name, empId, profilePhoto, size = "large" }) => {
   );
 };
 
-// ─── Status Badge ─────────────────────────────────────────────────────────────
-const StatusBadge = ({ status }) => {
-  const config = STATUS_CONFIG[status] || STATUS_CONFIG.Active;
-  return (
-    <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-full ${config.bg} ${config.text}`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${config.dot}`} />
-      {status}
-    </span>
-  );
-};
+
 
 // ─── Employee Card ────────────────────────────────────────────────────────────
 const EmployeeCard = ({
@@ -87,7 +71,7 @@ const EmployeeCard = ({
         <div className="absolute top-3 right-3 z-10">
           <input
             type="checkbox"
-            checked={isSelected}
+            aria-label={`Select ${fullName}`} checked={isSelected}
             onChange={() => onToggleSelect(employee._id)}
             className="w-4 h-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 cursor-pointer shadow-sm"
           />
@@ -100,10 +84,10 @@ const EmployeeCard = ({
         <div className="flex items-start gap-4">
           <Avatar name={fullName} empId={employee._id} profilePhoto={employee.profilePhoto} />
           <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-bold text-gray-900 truncate group-hover:text-indigo-600 transition">
+            <h3 className="text-sm font-bold text-gray-900 break-words pr-4 group-hover:text-indigo-600 transition">
               {fullName}
             </h3>
-            <p className="text-xs text-gray-500 truncate">{employee.designation || "—"}</p>
+            <p className="text-xs text-gray-500 break-words">{employee.designation || "—"}</p>
             <span className="inline-block mt-1.5 text-[10px] font-mono font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
               {employee.employeeId}
             </span>
@@ -111,18 +95,18 @@ const EmployeeCard = ({
         </div>
 
         {/* Details grid */}
-        <div className="mt-4 grid grid-cols-2 gap-2.5">
+        <div className="wf-card-info mt-4 grid grid-cols-2 gap-2.5">
           <div className="flex items-center gap-1.5 text-xs text-gray-500">
             <Building2 size={11} className="text-gray-400 flex-shrink-0" />
-            <span className="truncate">{employee.department || "—"}</span>
+            <span className="break-words">{employee.department || "—"}</span>
           </div>
           <div className="flex items-center gap-1.5 text-xs text-gray-500">
-            <DollarSign size={11} className="text-gray-400 flex-shrink-0" />
+            <Wallet size={11} className="text-gray-400 flex-shrink-0" />
             <span>{formatSalary(employee.salary)}</span>
           </div>
           <div className="flex items-center gap-1.5 text-xs text-gray-500">
             <Mail size={11} className="text-gray-400 flex-shrink-0" />
-            <span className="truncate">{employee.email}</span>
+            <span className="break-words">{employee.email}</span>
           </div>
           <div className="flex items-center gap-1.5 text-xs text-gray-500">
             <Calendar size={11} className="text-gray-400 flex-shrink-0" />
@@ -131,41 +115,11 @@ const EmployeeCard = ({
         </div>
 
         {/* Status */}
-        <div className="mt-3">
+        <div className="wf-card-actions">
+          <RoleBadge role={employee.role} />
           <StatusBadge status={employee.status} />
+          <EmployeeActions employee={employee} {...{onEdit, onDelete, onDocuments, onViewDetails}} />
         </div>
-      </div>
-
-      {/* Action bar */}
-      <div className="flex items-center justify-end gap-1 px-4 py-2.5 border-t border-gray-50 bg-gray-50/50">
-        {onDocuments && <button
-          onClick={(e) => { e.stopPropagation(); onDocuments(employee); }}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-100 transition"
-          title="Documents"
-        >
-          <FileText size={14} />
-        </button>}
-        {onViewDetails && <button
-          onClick={(e) => { e.stopPropagation(); onViewDetails(employee); }}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-indigo-600 hover:bg-indigo-100 transition"
-          title="View Details"
-        >
-          <Eye size={14} />
-        </button>}
-        {onEdit && <button
-          onClick={(e) => { e.stopPropagation(); onEdit(employee); }}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-amber-600 hover:bg-amber-100 transition"
-          title="Edit"
-        >
-          <Pencil size={14} />
-        </button>}
-        {onDelete && <button
-          onClick={(e) => { e.stopPropagation(); onDelete(employee); }}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-100 transition"
-          title="Delete"
-        >
-          <Trash2 size={14} />
-        </button>}
       </div>
     </div>
   );
@@ -226,7 +180,7 @@ const EmployeeGrid = ({
       </div>}
 
       {/* Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+      <div className="wf-grid">
         {employees.map((emp) => (
           <EmployeeCard
             key={emp._id}

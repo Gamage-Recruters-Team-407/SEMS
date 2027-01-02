@@ -1,16 +1,23 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import "../components/admin/Management.css";
+import "./AdminAttendance.css";
+import { getEmployeeInitials } from "../utils/employeeProfileDisplay";
+import ManagementDialog from "../components/admin/ManagementDialog";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
+import { getCompanyDateKey } from "../utils/companyTime";
 import { usePresence } from "../context/PresenceContext";
 import { getBreakLabel as getSharedBreakLabel } from "../config/breakConfig";
 import BreakCountdown from "../components/common/BreakCountdown";
 import API from "../services/api";
-import { format } from "date-fns";
+import { Badge, Empty, Stats } from "../components/employee/Portal";
+import { CalendarDays, LogIn, LogOut, CalendarCheck } from "lucide-react";
+import { addDays, format, parseISO, parse } from "date-fns";
 import {
   AlertCircle,
   RefreshCw,
   Download,
   Search,
-  X,
+  Users, Clock3, PencilLine,
   Wifi,
   WifiOff,
   Coffee,
@@ -21,15 +28,86 @@ import {
   Loader2
 } from "lucide-react";
 
+const employeeName = row => row.employeeName || row.name ||
+  `${row.firstName || ""} ${row.lastName || ""}`.trim();
+
+const showDate = date => format(parseISO(date), "dd MMM yyyy");
+const showTime = time => /^([01]\d|2[0-3]):[0-5]\d$/.test(time)
+  ? format(parse(time, "HH:mm", new Date()), "h:mm a") : time || "—";
+
+function breakDuration(record) {
+  if (!record?.breakHistory?.length) return record?.takenBreaks?.length ? "—" : "0 min";
+  let elapsed = 0;
+  for (const { startedAt, endedAt } of record.breakHistory) {
+    const duration = Date.parse(endedAt) - Date.parse(startedAt);
+    if (!Number.isFinite(duration) || duration < 0) return "—";
+    elapsed += duration;
+  }
+  return elapsed && elapsed < 60000 ? "< 1 min" : Math.floor(elapsed / 60000) + " min";
+}
+
+function PersonalAttendance({ today, history, loading, busy, error, onAction }) {
+  const [date, setDate] = useState("");
+  const rows = history.filter(row => !date || date === row.date);
+  const checkedIn = today?.checkInTime;
+  return (
+    <div className="ep ep-stack">
+      <div className="ep-row">
+        <div><h2>Today’s attendance</h2><p className="ep-sub">{today?.date && showDate(today.date)}</p></div>
+        {(!checkedIn || !today.checkOutTime) && (
+          <button className="ep-btn primary" disabled={busy || loading}
+            onClick={() => onAction(checkedIn ? "check-out" : "check-in")}>
+            {checkedIn ? <LogOut size={17} /> : <LogIn size={17} />}
+            {checkedIn ? "Check out" : "Check in"}
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <Stats items={[
+        [CalendarCheck, "Status", loading ? "Loading…" : <Badge status={today?.status} />],
+        [LogIn, "Check-in", showTime(checkedIn)],
+        [LogOut, "Check-out", showTime(today?.checkOutTime)],
+        [Coffee, "Completed breaks", today ? breakDuration(today) : "—"],
+      ]} />
+      <section className="ep-panel">
+        <div className="ep-row">
+          <div><h2>Attendance history</h2><p className="ep-sub">Latest 100 records</p></div>
+          <div className="ep-tools">
+            <input type="date" aria-label="Filter history by date" className="ep-field"
+              value={date} onChange={event => setDate(event.target.value)} />
+            {date && <button className="ep-btn" onClick={() => setDate("")}>Clear</button>}
+          </div>
+        </div>
+        {rows.length ? (
+          <div className="ep-table">
+            <table>
+              <thead><tr>{["Date", "Status", "Check-in", "Check-out", "Completed breaks"].map(label => <th key={label}>{label}</th>)}</tr></thead>
+              <tbody>{rows.map(row => (
+                <tr key={row._id || row.date}>
+                  <td>{showDate(row.date)}</td><td><Badge status={row.status} /></td>
+                  <td>{showTime(row.checkInTime)}</td><td>{showTime(row.checkOutTime)}</td>
+                  <td>{breakDuration(row)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <Empty icon={CalendarDays}>{loading ? "Loading…" : date ? "No matching records" : "No attendance history"}</Empty>}
+      </section>
+    </div>
+  );
+}
+
 const Attendance = () => {
   const { user } = useAuth();
   const { presenceMap, wsStatus } = usePresence();
 
   // ─── Shared & Admin States ──────────────────────────────────────────────────
   const [attendanceData, setAttendanceData] = useState([]);
-  const [selectedDate, setSelectedDate] = useState(format(new Date(), "yyyy-MM-dd"));
+  const [selectedDate, setSelectedDate] = useState(getCompanyDateKey);
   const [searchTerm, setSearchTerm] = useState("");
-  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminLoading, setAdminLoading] = useState(true);
+  const summaryRequest = useRef(null);
+  const [correctionError, setCorrectionError] = useState("");
   const [error, setError] = useState(null);
   const [selfLoading, setSelfLoading] = useState(false);
   const [selfError, setSelfError] = useState(null);
@@ -41,23 +119,22 @@ const Attendance = () => {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Pagination States
-  const [currentPage, setCurrentPage] = useState(1);
+  const [requestedPage, setCurrentPage] = useState(1);
   const [rowsPerPage, setRowsPerPage] = useState(10);
 
+  const [statusFilter, setStatusFilter] = useState("");
   const filteredRecords = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
-    if (!query) return attendanceData;
+    if (!query && !statusFilter) return attendanceData;
     return attendanceData.filter((item) => {
-      const fullName = (
-        item.employeeName ||
-        item.name ||
-        `${item.firstName || ""} ${item.lastName || ""}`.trim()
-      ).toLowerCase();
-      return fullName.includes(query);
+      const fullName = employeeName(item).toLowerCase();
+      return (!statusFilter || (item.status || "Absent") === statusFilter) &&
+        [fullName, item.employeeId, item.department].some(value => String(value ?? "").toLowerCase().includes(query));
     });
-  }, [attendanceData, searchTerm]);
+  }, [attendanceData, searchTerm, statusFilter]);
 
   const totalPages = Math.ceil(filteredRecords.length / rowsPerPage);
+  const currentPage = Math.min(requestedPage, totalPages || 1);
   const paginatedRecords = filteredRecords.slice(
     (currentPage - 1) * rowsPerPage,
     currentPage * rowsPerPage
@@ -71,25 +148,29 @@ const Attendance = () => {
   // ─── FETCH: Organization or department attendance ────────────────────────────
   const fetchAdminData = useCallback(async () => {
     if (!canViewDepartmentSummary) return;
+    summaryRequest.current?.abort();
+    const request = new AbortController();
+    summaryRequest.current = request;
     setAdminLoading(true);
     setError(null);
 
     try {
-      const attRes = await API.get(`/attendance/admin/summary?date=${selectedDate}`);
+      const attRes = await API.get(`/attendance/admin/summary?date=${selectedDate}`, { signal: request.signal });
+      if (request.signal.aborted) return;
       const records = attRes.data?.data || attRes.data || [];
       setAttendanceData(Array.isArray(records) ? records : []);
     } catch (err) {
-      console.error("Admin Fetch Error:", err);
+      if (request.signal.aborted) return;
       setError(err.response?.data?.message || "Failed to load attendance data");
       setAttendanceData([]);
     } finally {
-      setAdminLoading(false);
+      if (!request.signal.aborted) setAdminLoading(false);
     }
   }, [selectedDate, canViewDepartmentSummary]);
 
   useEffect(() => {
     const timerId = setTimeout(fetchAdminData, 0);
-    return () => clearTimeout(timerId);
+    return () => { clearTimeout(timerId); summaryRequest.current?.abort(); };
   }, [fetchAdminData]);
 
   const fetchSelfAttendance = useCallback(async () => {
@@ -99,7 +180,7 @@ const Attendance = () => {
     try {
       const [todayResponse, historyResponse] = await Promise.all([
         API.get("/attendance/today"),
-        API.get("/attendance/my-history"),
+        API.get(isEmployee ? "/attendance/my-history?limit=100" : "/attendance/my-history"),
       ]);
       setSelfAttendance(todayResponse.data?.data || todayResponse.data || null);
       const history = historyResponse.data?.data || historyResponse.data || [];
@@ -133,9 +214,14 @@ const Attendance = () => {
 
   const handleCorrectionSubmit = async (event) => {
     event.preventDefault();
-    if (!correctionDraft) return;
+    if (!correctionDraft || correctionSaving || !isAdminOrHR) return;
+    const times = [correctionDraft.checkInTime, correctionDraft.checkOutTime];
+    if (times.some(time => time && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) {
+      setCorrectionError("Enter a valid hour and minute or leave the time blank.");
+      return;
+    }
     setCorrectionSaving(true);
-    setError(null);
+    setCorrectionError("");
     try {
       await API.patch(`/attendance/admin/records/${correctionDraft.id}`, {
         checkInTime: correctionDraft.checkInTime || null,
@@ -145,7 +231,7 @@ const Attendance = () => {
       setCorrectionDraft(null);
       await fetchAdminData();
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to correct attendance record");
+      setCorrectionError(err.response?.data?.message || "Failed to correct attendance record");
     } finally {
       setCorrectionSaving(false);
     }
@@ -153,7 +239,7 @@ const Attendance = () => {
 
   // Today's online/break columns come from Supabase Presence. Historical dates
   // keep showing the database snapshot, because presence only exists right now.
-  const isLiveDate = isAdminOrHR && selectedDate === format(new Date(), "yyyy-MM-dd");
+  const isLiveDate = isAdminOrHR && selectedDate === getCompanyDateKey();
 
   useEffect(() => {
     if (!isLiveDate) return undefined;
@@ -161,61 +247,23 @@ const Attendance = () => {
     return () => clearInterval(id);
   }, [isLiveDate]);
 
+  const liveUnavailable = isLiveDate && wsStatus !== "connected";
   const getEmployeePresence = (record) =>
     presenceMap.get(String(record.employeeId || "")) ||
     presenceMap.get(String(record.userId || "")) ||
     presenceMap.get(String(record.employeeMongoId || record._id || ""));
 
-  // ─── STATUS BADGE COLOR ──────────────────────────────────────────────────
-  const getStatusColor = (status) => {
-    switch (status) {
-      case "Present": return "bg-green-100 text-green-700 border border-green-200";
-      case "Absent": return "bg-red-100 text-red-700 border border-red-200";
-      case "Late": return "bg-amber-100 text-amber-700 border border-amber-200";
-      case "Half-Day": return "bg-orange-100 text-orange-700 border border-orange-200";
-      case "Online": return "bg-emerald-100 text-emerald-700 border border-emerald-200";
-      case "Offline": return "bg-gray-100 text-gray-600 border border-gray-200";
-      default: return "bg-gray-100 text-gray-600 border border-gray-200";
-    }
-  };
-
-  // ─── ONLINE STATUS BADGE ──────────────────────────────────────────────────
-  // On the attendance report page this reflects the DB snapshot, not live presence.
-  const getOnlineStatusBadge = (onlineStatus, breakType, isLoading = false) => {
-    if (isLoading) {
-      return {
-        label: 'Checking...',
-        icon: <Loader2 size={14} className="text-indigo-400 animate-spin" />,
-        className: 'bg-indigo-50 text-indigo-500 border border-indigo-200'
-      };
-    }
-    if (breakType || ['Breakfast', 'Lunch', 'Tea Time', 'Tea'].includes(onlineStatus)) {
-      return {
-        label: 'On break',
-        icon: <Coffee size={14} className="text-amber-500" />,
-        className: 'bg-amber-100 text-amber-700 border border-amber-200'
-      };
-    }
-    if (onlineStatus === 'Online') {
-      return {
-        label: 'Online',
-        icon: <Wifi size={14} className="text-emerald-500" />,
-        className: 'bg-emerald-100 text-emerald-700 border border-emerald-200'
-      };
-    }
-    return {
-      label: 'Offline',
-      icon: <WifiOff size={14} className="text-gray-400" />,
-      className: 'bg-gray-100 text-gray-600 border border-gray-200'
-    };
-  };
-
-  // ─── GET BREAK LABEL ──────────────────────────────────────────────────────
-  const getBreakLabel = (breakType, onlineStatus) => {
-    if (breakType === 'breakfast' || onlineStatus === 'Breakfast') return '🍳 Breakfast';
-    if (breakType === 'lunch' || onlineStatus === 'Lunch') return '🍽️ Lunch';
-    if (breakType === 'tea' || onlineStatus === 'Tea Time' || onlineStatus === 'Tea') return '☕ Tea Time';
-    return '—';
+  // Both the table and the export use the same live or recorded source.
+  const presenceFor = record => {
+    const presence = isLiveDate && !liveUnavailable ? getEmployeePresence(record) : null;
+    const liveBreak = presence?.status === "on_break" ? presence : null;
+    const onlineStatus = liveUnavailable ? "Unavailable" : isLiveDate
+      ? (liveBreak ? getSharedBreakLabel(liveBreak.breakType) : presence ? "Online" : "Offline")
+      : record.onlineStatus || "Unavailable";
+    const type = isLiveDate ? liveBreak?.breakType : record.breakType;
+    const breakLabel = type ? getSharedBreakLabel(type)
+      : ["Breakfast", "Lunch", "Tea Time", "Tea"].includes(onlineStatus) ? onlineStatus : "—";
+    return { onlineStatus, breakLabel, liveBreak };
   };
 
   // ─── EXPORT CSV ──────────────────────────────────────────────────────────
@@ -228,19 +276,9 @@ const Attendance = () => {
       const empStatus = record?.status || "Absent";
       const checkIn = record?.checkInTime || "—";
       const checkOut = record?.checkOutTime || "—";
-      const fullName =
-        record.employeeName ||
-        record.name ||
-        `${record.firstName || ""} ${record.lastName || ""}`.trim();
+      const { onlineStatus, breakLabel } = presenceFor(record);
+      const fullName = employeeName(record);
       const department = record.department || "—";
-      const presence = isLiveDate ? getEmployeePresence(record) : null;
-      const onBreak = presence?.status === "on_break";
-      const onlineStatus = isLiveDate
-        ? (presence ? (onBreak ? getSharedBreakLabel(presence.breakType) : "Online") : "Offline")
-        : (record?.onlineStatus || "Offline");
-      const breakType = isLiveDate
-        ? (onBreak ? getBreakLabel(presence.breakType) : "—")
-        : (record?.breakType ? getBreakLabel(record.breakType) : "—");
 
       return [
         record.employeeId,
@@ -250,7 +288,7 @@ const Attendance = () => {
         checkIn,
         checkOut,
         onlineStatus,
-        breakType
+        breakLabel
       ].map(val => `"${String(val).replace(/"/g, '""')}"`);
     });
 
@@ -264,6 +302,7 @@ const Attendance = () => {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const renderOwnAttendance = () => (
@@ -310,43 +349,8 @@ const Attendance = () => {
 
   // ─── EMPLOYEE SELF-SERVICE VIEW ─────────────────────────────────────────────
   if (isEmployee) {
-    return (
-      <div className="p-8 w-full pb-10">
-        <h1 className="mb-6 text-3xl font-bold text-gray-800">My Attendance</h1>
-        {renderOwnAttendance()}
-        <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
-          <div className="border-b border-gray-100 px-6 py-4">
-            <h2 className="font-semibold text-gray-800">Attendance history</h2>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead className="bg-gray-50">
-                <tr>
-                  {["Date", "Status", "Check In", "Check Out", "Break"].map((heading) => (
-                    <th key={heading} className="px-6 py-3 text-left text-xs font-semibold uppercase text-gray-500">{heading}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {attendanceHistory.map((record) => (
-                  <tr key={record._id}>
-                    <td className="px-6 py-4 text-sm text-gray-700">{record.date}</td>
-                    <td className="px-6 py-4 text-sm text-gray-700">{record.status}</td>
-                    <td className="px-6 py-4 font-mono text-sm text-gray-600">{record.checkInTime || "—"}</td>
-                    <td className="px-6 py-4 font-mono text-sm text-gray-600">{record.checkOutTime || "—"}</td>
-                    <td className="px-6 py-4 text-sm text-gray-600">{getBreakLabel(record.breakType, record.onlineStatus)}</td>
-                  </tr>
-                ))}
-                {!selfLoading && attendanceHistory.length === 0 && (
-                  <tr><td colSpan={5} className="px-6 py-10 text-center text-sm text-gray-400">No attendance history found.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          {selfLoading && <p className="px-6 py-4 text-sm text-gray-500">Loading attendance history…</p>}
-        </section>
-      </div>
-    );
+    return <PersonalAttendance today={selfAttendance} history={attendanceHistory}
+      loading={selfLoading} busy={selfActionLoading} error={selfError} onAction={handleSelfAttendanceAction} />;
   }
 
   // ─── ADMIN / HR / MANAGER VIEW ──────────────────────────────────────────────
@@ -354,363 +358,195 @@ const Attendance = () => {
     return null;
   }
 
+  const changeDate = date => {
+    if (!date) return;
+    setCurrentPage(1);
+    setStatusFilter("");
+    if (date === selectedDate) return fetchAdminData();
+    setAdminLoading(true);
+    setSelectedDate(date);
+  };
+
+  const start = (currentPage - 1) * rowsPerPage;
+  const counts = [
+    ["Employees listed", attendanceData.length, Users],
+    ["Checked in", attendanceData.filter(row => row.checkInTime).length, LogIn],
+    ["Checked out", attendanceData.filter(row => row.checkOutTime).length, LogOut],
+    ["Late arrivals", attendanceData.filter(row => row.status === "Late").length, Clock3],
+  ];
+  const presenceTitle = isLiveDate ? "Live presence" : "Snapshot";
+  const statusOptions = [...new Set(attendanceData.map(row => row.status || "Absent"))].sort();
+  if (statusFilter && !statusOptions.includes(statusFilter)) statusOptions.push(statusFilter);
+  const buttons = [
+    ["First page", ChevronsLeft, 1, currentPage === 1],
+    ["Previous page", ChevronLeft, currentPage - 1, currentPage === 1],
+    ["Next page", ChevronRight, currentPage + 1, currentPage >= totalPages],
+    ["Last page", ChevronsRight, totalPages, currentPage >= totalPages],
+  ];
+
   return (
-    <div className="p-8 w-full pb-10">
+    <div className="am att-sheet">
       {isManager && renderOwnAttendance()}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+      <div className="at-heading">
         <div>
-          <h1 className="text-3xl font-bold text-gray-800">
-            {isManager ? "Department Attendance" : "Attendance Sheet"}
-          </h1>
-          <div className="flex items-center gap-3 mt-1 flex-wrap">
-            <p className="text-gray-500 text-sm">
-              {isManager ? "View attendance for employees in your department" : "Manage and view company-wide daily attendance logs"}
-            </p>
-            {isLiveDate && (
-              wsStatus === 'connected' ? (
-                <span className="text-xs text-emerald-600 flex items-center gap-1">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Live · Supabase Presence
-                </span>
-              ) : wsStatus === 'reconnecting' ? (
-                <span className="text-xs text-amber-500 flex items-center gap-1">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                  Reconnecting…
-                </span>
-              ) : (
-                <span className="text-xs text-gray-400 flex items-center gap-1">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-gray-400" />
-                  Offline mode
-                </span>
-              )
-            )}
-          </div>
+          <h1>{isManager ? "Department attendance" : "Attendance sheet"}</h1>
+          <span className="at-source" role="status" data-live={isLiveDate && !liveUnavailable}>
+            {isLiveDate ? liveUnavailable ? <WifiOff size={14}/> : <Wifi size={14}/> : <CalendarDays size={14}/>}
+            {!isLiveDate ? "Recorded snapshot" : !liveUnavailable ? "Live updates" :
+              wsStatus === "reconnecting" ? "Reconnecting…" : "Live presence unavailable"}
+          </span>
         </div>
-
-        <div className="flex items-center gap-4 w-full md:w-auto flex-wrap">
-          <input
-            type="date"
-            value={selectedDate}
-            onChange={(e) => {
-              setSelectedDate(e.target.value);
-              setCurrentPage(1);
-            }}
-            className="px-4 py-2 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
-          />
-          <button
-            onClick={() => {
-              const todayStr = format(new Date(), "yyyy-MM-dd");
-              setCurrentPage(1);
-              if (selectedDate === todayStr) {
-                fetchAdminData();
-              } else {
-                setSelectedDate(todayStr);
-              }
-            }}
-            className="px-5 py-2 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 shadow-sm transition-all"
-          >
-            Today
-          </button>
-          <button
-            onClick={handleExportCSV}
-            disabled={filteredRecords.length === 0 || adminLoading}
-            className="flex items-center gap-2 px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-sm transition-all disabled:bg-gray-300 disabled:cursor-not-allowed"
-            title="Export attendance sheet as CSV"
-          >
-            <Download size={18} />
-            <span>Export CSV</span>
-          </button>
-          <button
-            onClick={fetchAdminData}
-            disabled={adminLoading}
-            className="p-2 border border-gray-200 rounded-xl hover:bg-gray-50 transition-all disabled:opacity-50"
-            title="Refresh data"
-          >
-            <RefreshCw size={18} className={adminLoading ? "animate-spin" : ""} />
+        <div className="at-controls">
+          <div className="at-date">
+            <button aria-label="Previous day" onClick={() => changeDate(format(addDays(parseISO(selectedDate), -1), "yyyy-MM-dd"))}>
+              <ChevronLeft size={16}/>
+            </button>
+            <input type="date" required aria-label="Attendance date" value={selectedDate}
+              onChange={event => changeDate(event.target.value)} />
+            <button aria-label="Next day" onClick={() => changeDate(format(addDays(parseISO(selectedDate), 1), "yyyy-MM-dd"))}>
+              <ChevronRight size={16}/>
+            </button>
+          </div>
+          <button onClick={() => changeDate(format(new Date(), "yyyy-MM-dd"))}>Today</button>
+          <button title="Refresh attendance" aria-label="Refresh attendance" disabled={adminLoading}
+            onClick={fetchAdminData}><RefreshCw size={16} className={adminLoading ? "animate-spin" : ""}/></button>
+          <button className="at-primary" onClick={handleExportCSV}
+            disabled={adminLoading || !!error || !filteredRecords.length} title="Export all filtered records">
+            <Download size={16}/> Export CSV
           </button>
         </div>
       </div>
-
-      {correctionDraft && (
-        <form
-          onSubmit={handleCorrectionSubmit}
-          className="mb-6 grid grid-cols-1 gap-4 rounded-xl border border-indigo-100 bg-indigo-50/60 p-4 md:grid-cols-5"
-        >
-          <div className="md:col-span-2">
-            <p className="text-sm font-semibold text-gray-800">Correct attendance</p>
-            <p className="text-xs text-gray-500">{correctionDraft.employeeName}</p>
+      <div className="at-metrics">
+        {counts.map(([label, count, Icon]) => (
+          <div key={label}>
+            <span><Icon size={19}/></span>
+            <div>{label}<strong>{adminLoading || error ? "—" : count}</strong></div>
           </div>
-          <label className="text-xs font-medium text-gray-600">
-            Check in
-            <input
-              type="time"
-              value={correctionDraft.checkInTime}
-              onChange={(event) => setCorrectionDraft((draft) => ({ ...draft, checkInTime: event.target.value }))}
-              className="mt-1 block w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
-            />
-          </label>
-          <label className="text-xs font-medium text-gray-600">
-            Check out
-            <input
-              type="time"
-              value={correctionDraft.checkOutTime}
-              onChange={(event) => setCorrectionDraft((draft) => ({ ...draft, checkOutTime: event.target.value }))}
-              className="mt-1 block w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
-            />
-          </label>
-          <label className="text-xs font-medium text-gray-600">
-            Attendance status
-            <select
-              value={correctionDraft.status}
-              onChange={(event) => setCorrectionDraft((draft) => ({ ...draft, status: event.target.value }))}
-              className="mt-1 block w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm"
-            >
-              {["Present", "Absent", "Late", "Half-Day", "Not Marked"].map((status) => (
-                <option key={status} value={status}>{status}</option>
-              ))}
-            </select>
-          </label>
-          <div className="flex items-center justify-end gap-2 md:col-span-5">
-            <button
-              type="button"
-              onClick={() => setCorrectionDraft(null)}
-              disabled={correctionSaving}
-              className="rounded-lg border border-gray-200 bg-white px-4 py-2 text-sm text-gray-600 disabled:opacity-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={correctionSaving}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              {correctionSaving ? "Saving…" : "Save correction"}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {/* Search Bar */}
-      <div className="mb-6">
-        <div className="relative w-full max-w-md">
-          <Search
-            size={16}
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
-          />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value);
-              setCurrentPage(1);
-            }}
-            placeholder="Search by employee name..."
-            className="w-full pl-10 pr-10 py-2.5 text-sm border border-gray-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 shadow-sm transition"
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchTerm("");
-                setCurrentPage(1);
-              }}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition"
-              title="Clear search"
-            >
-              <X size={15} />
-            </button>
-          )}
-        </div>
+        ))}
       </div>
-
-      {error && (
-        <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-          <AlertCircle size={16} className="inline mr-2" />
-          {error}
-        </div>
-      )}
-
-      <div className="bg-white rounded-2xl shadow border border-gray-100 overflow-hidden">
-        {adminLoading ? (
-          <div className="flex justify-center items-center py-20">
-            <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
-            <span className="ml-3 text-gray-600 font-medium">Loading attendance data...</span>
+      <section className="at-panel" aria-label="Attendance records" aria-busy={adminLoading}>
+        <div className="at-toolbar">
+          <div className="at-search">
+            <Search size={16}/>
+            <input type="search" aria-label="Search attendance" placeholder="Search name, ID or department"
+              value={searchTerm} onChange={event => { setSearchTerm(event.target.value); setCurrentPage(1); }} />
           </div>
-        ) : (
-          <>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse">
-                <thead className="bg-gray-50 border-b border-gray-100">
-                  <tr>
-                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase">Employee ID</th>
-                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase">Employee Name</th>
-                    <th className="px-6 py-4 text-left text-xs font-semibold text-gray-500 uppercase">Department</th>
-                    <th className="px-6 py-4 text-center text-xs font-semibold text-gray-500 uppercase">Status</th>
-                    <th className="px-6 py-4 text-center text-xs font-semibold text-gray-500 uppercase">Check In</th>
-                    <th className="px-6 py-4 text-center text-xs font-semibold text-gray-500 uppercase">Check Out</th>
-                    <th className="px-6 py-4 text-center text-xs font-semibold text-gray-500 uppercase">Online Status</th>
-                    <th className="px-6 py-4 text-center text-xs font-semibold text-gray-500 uppercase">Break</th>
-                    {isAdminOrHR && <th className="px-6 py-4 text-center text-xs font-semibold text-gray-500 uppercase">Correction</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100/60">
-                  {paginatedRecords.length === 0 ? (
-                    <tr>
-                      <td colSpan={isAdminOrHR ? 9 : 8} className="px-6 py-16 text-center text-gray-400 text-sm">
-                        {searchTerm.trim()
-                          ? `No employees found matching "${searchTerm.trim()}".`
-                          : "No employee records found."}
-                      </td>
-                    </tr>
-                  ) : (
-                    paginatedRecords.map((record) => {
-                      const presence = isLiveDate ? getEmployeePresence(record) : null;
-                      const onBreak = presence?.status === "on_break";
-                      const breakType = isLiveDate
-                        ? (onBreak ? presence.breakType : null)
-                        : (record?.breakType || null);
-                      const onlineStatus = isLiveDate
-                        ? (presence
-                            ? (onBreak ? getSharedBreakLabel(presence.breakType) : "Online")
-                            : "Offline")
-                        : (record?.onlineStatus || "Offline");
-                      const empStatus = record?.status || "Absent";
-                      const statusBadge = getOnlineStatusBadge(onlineStatus, breakType, adminLoading);
-                      const breakLabel = getBreakLabel(breakType, onlineStatus);
-                      const displayName =
-                        record.employeeName ||
-                        record.name ||
-                        `${record.firstName || ""} ${record.lastName || ""}`.trim();
-
-                      return (
-                        <tr key={record.employeeMongoId || record._id || record.employeeId} className="hover:bg-gray-50/50 transition-colors">
-                          <td className="px-6 py-4 font-mono text-sm text-gray-700">{record.employeeId}</td>
-                          <td className="px-6 py-4 font-medium text-gray-900">{displayName}</td>
-                          <td className="px-6 py-4 text-gray-600 text-sm">{record.department || "—"}</td>
-                          <td className="px-6 py-4 text-center">
-                            <span className={`px-3 py-1 rounded-full text-xs font-semibold ${getStatusColor(empStatus)}`}>
-                              {empStatus}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-center text-sm font-mono text-gray-600">{record?.checkInTime || "—"}</td>
-                          <td className="px-6 py-4 text-center text-sm font-mono text-gray-600">{record?.checkOutTime || "—"}</td>
-                          <td className="px-6 py-4 text-center">
-                            <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${statusBadge.className}`}>
-                              {statusBadge.icon}
-                              {statusBadge.label}
-                            </span>
-                          </td>
-                          <td className="px-6 py-4 text-center text-sm text-gray-600">
-                            {isLiveDate && onBreak && presence?.breakStartedAt ? (
-                              <div className="flex flex-col items-center gap-0.5">
-                                <span>{breakLabel}</span>
-                                <BreakCountdown
-                                  breakType={breakType}
-                                  breakStartedAt={presence.breakStartedAt}
-                                  nowMs={nowMs}
-                                />
-                              </div>
-                            ) : (
-                              breakLabel
-                            )}
-                          </td>
-                          {isAdminOrHR && (
-                            <td className="px-6 py-4 text-center">
-                              {/^[a-f\d]{24}$/i.test(String(record._id || "")) && (
-                                <button
-                                  type="button"
-                                  onClick={() => setCorrectionDraft({
-                                    id: record._id,
-                                    employeeName: displayName,
-                                    checkInTime: record.checkInTime || "",
-                                    checkOutTime: record.checkOutTime || "",
-                                    status: empStatus,
-                                  })}
-                                  className="rounded-md border border-gray-200 px-3 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
-                                >
-                                  Correct
-                                </button>
-                              )}
-                            </td>
-                          )}
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
+          <div className="at-tabs" role="group" aria-label="Attendance status filter">
+            {["", ...statusOptions].map(status => (
+              <button key={status} aria-pressed={statusFilter === status}
+                onClick={() => { setStatusFilter(status); setCurrentPage(1); }}>
+                {status || "All"}
+              </button>
+            ))}
+          </div>
+        </div>
+        {adminLoading ? <p role="status" className="at-message"><Loader2 size={18} className="animate-spin"/> Loading attendance…</p>
+          : error ? <p role="alert" className="at-message text-red-700"><AlertCircle size={17}/>{error}</p>
+          : !filteredRecords.length ? (
+            <div className="at-message" role="status">
+              {attendanceData.length ? "No matching employees" : "No employee records found"}
+              {(searchTerm || statusFilter) && <button onClick={() => { setSearchTerm(""); setStatusFilter(""); setCurrentPage(1); }}>Clear filters</button>}
             </div>
-            {/* ─── PAGINATION CONTROLS ────────────────────────────────────────── */}
-            {filteredRecords.length > 0 && (
-              <div className="px-6 py-4 bg-gray-50 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-gray-600">
-                <div className="flex items-center gap-2">
-                  <span>Show</span>
-                  <select
-                    value={rowsPerPage}
-                    onChange={(e) => {
-                      setRowsPerPage(Number(e.target.value));
-                      setCurrentPage(1);
-                    }}
-                    className="px-2 py-1 border border-gray-200 rounded-md focus:outline-none focus:ring-1 focus:ring-indigo-500 bg-white"
-                  >
-                    <option value={5}>5</option>
-                    <option value={10}>10</option>
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                  </select>
-                  <span>entries</span>
-                </div>
-
-                <div>
-                  Showing <span className="font-semibold text-gray-800">{Math.min(filteredRecords.length, (currentPage - 1) * rowsPerPage + 1)}</span> to{" "}
-                  <span className="font-semibold text-gray-800">{Math.min(filteredRecords.length, currentPage * rowsPerPage)}</span> of{" "}
-                  <span className="font-semibold text-gray-800">{filteredRecords.length}</span> entries
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    onClick={() => setCurrentPage(1)}
-                    disabled={currentPage === 1}
-                    className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    title="First Page"
-                  >
-                    <ChevronsLeft size={16} />
-                  </button>
-                  <button
-                    onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
-                    disabled={currentPage === 1}
-                    className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    title="Previous Page"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-
-                  <span className="px-3 py-1 font-medium text-gray-700">
-                    Page {currentPage} of {totalPages || 1}
-                  </span>
-
-                  <button
-                    onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
-                    disabled={currentPage === totalPages || totalPages === 0}
-                    className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    title="Next Page"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                  <button
-                    onClick={() => setCurrentPage(totalPages)}
-                    disabled={currentPage === totalPages || totalPages === 0}
-                    className="p-1.5 rounded-lg border border-gray-200 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                    title="Last Page"
-                  >
-                    <ChevronsRight size={16} />
-                  </button>
-                </div>
-              </div>
-            )}
+          ) : (
+          <>
+            <table className="at-table" aria-label={`Attendance for ${showDate(selectedDate)}`}>
+              <thead><tr>
+                <th scope="col">Employee</th><th scope="col">Department</th><th scope="col">Attendance</th>
+                <th scope="col">Check-in</th><th scope="col">Check-out</th>
+                <th scope="col">{presenceTitle}</th><th scope="col">Break</th>
+                {isAdminOrHR && <th scope="col">Correction</th>}
+              </tr></thead>
+              <tbody>
+                {paginatedRecords.map(record => {
+                  const name = employeeName(record);
+                  const status = record.status || "Absent";
+                  const { onlineStatus, breakLabel, liveBreak } = presenceFor(record);
+                  const presence = onlineStatus === "Unavailable" ? onlineStatus :
+                    breakLabel !== "—" ? "On break" : onlineStatus;
+                  const PresenceIcon = { Online: Wifi, Offline: WifiOff, "On break": Coffee }[presence];
+                  return (
+                    <tr key={record.employeeMongoId || record._id || record.employeeId}>
+                      <td className="at-person">
+                        <div><span aria-hidden="true">{getEmployeeInitials(name)}</span>
+                          <div><strong>{name || "—"}</strong><small>{record.employeeId || "—"}</small></div>
+                        </div>
+                      </td>
+                      <td className="at-dept">{record.department || "—"}</td>
+                      <td className="at-status"><span data-value={status}>{status}</span></td>
+                      <td data-label="Check-in">{showTime(record.checkInTime)}</td>
+                      <td data-label="Check-out">{showTime(record.checkOutTime)}</td>
+                      <td data-label={presenceTitle}><span className="at-presence" data-value={presence}>
+                        {PresenceIcon && <PresenceIcon size={14}/>}{presence}
+                      </span></td>
+                      <td data-label="Break">{breakLabel}
+                        {liveBreak?.breakStartedAt && <div><BreakCountdown breakType={liveBreak.breakType}
+                          breakStartedAt={liveBreak.breakStartedAt} nowMs={nowMs}/></div>}
+                      </td>
+                      {isAdminOrHR && <td className="at-correction">
+                        {/^[a-f\d]{24}$/i.test(String(record._id || "")) ? (
+                          <button aria-label={`Correct attendance for ${name}`} onClick={() => {
+                            setCorrectionError("");
+                            setCorrectionDraft({ id: record._id, employeeName: name, employeeId: record.employeeId,
+                              checkInTime: record.checkInTime || "", checkOutTime: record.checkOutTime || "", status });
+                          }}><PencilLine size={14}/>Correct</button>
+                        ) : <span title="No record to correct" aria-label="No record to correct">—</span>}
+                      </td>}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <div className="at-pages">
+              <label>Rows <select aria-label="Rows per page" value={rowsPerPage}
+                onChange={event => { setRowsPerPage(Number(event.target.value)); setCurrentPage(1); }}>
+                {[5,10,25,50].map(size => <option key={size}>{size}</option>)}
+              </select></label>
+              <span aria-live="polite">{start + 1}–{start + paginatedRecords.length} of {filteredRecords.length}</span>
+              <div>{buttons.map(([label, Icon, page, disabled]) => (
+                <button key={label} title={label} aria-label={label} disabled={disabled}
+                  onClick={() => setCurrentPage(page)}><Icon size={16}/></button>
+              ))}</div>
+            </div>
           </>
         )}
-      </div>
+      </section>
+
+      {correctionDraft && (
+        <ManagementDialog title="Correct attendance" busy={correctionSaving} onClose={() => setCorrectionDraft(null)}>
+          <form onSubmit={handleCorrectionSubmit}>
+            <div className="at-summary">
+              <strong>{correctionDraft.employeeName}</strong>
+              <span>{correctionDraft.employeeId} · {showDate(selectedDate)}</span>
+            </div>
+            <div className="at-times">
+              {["checkInTime", "checkOutTime"].map(key => (
+                <label key={key}>{key === "checkInTime" ? "Check in" : "Check out"}
+                  <input type="time" value={correctionDraft[key]} disabled={correctionSaving}
+                    onChange={event => {
+                      setCorrectionError("");
+                      setCorrectionDraft({ ...correctionDraft, [key]: event.target.value });
+                    }}/>
+                </label>
+              ))}
+            </div>
+            <label>Attendance status
+              <select value={correctionDraft.status} disabled={correctionSaving} onChange={event => {
+                setCorrectionError("");
+                setCorrectionDraft({ ...correctionDraft, status: event.target.value });
+              }}>
+                {["Present", "Absent", "Late", "Half-Day", "Not Marked"].map(status => <option key={status}>{status}</option>)}
+              </select>
+            </label>
+            {correctionError && <p className="at-error" role="alert">{correctionError}</p>}
+            <div className="am-actions">
+              <button type="button" disabled={correctionSaving} onClick={() => setCorrectionDraft(null)}>Cancel</button>
+              <button type="submit" className="at-primary" disabled={correctionSaving}>
+                {correctionSaving ? "Saving…" : "Save correction"}
+              </button>
+            </div>
+          </form>
+        </ManagementDialog>
+      )}
     </div>
   );
 };

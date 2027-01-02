@@ -1,3 +1,5 @@
+import { format, isValid, parseISO } from "date-fns";
+import { formatPayrollAmount } from "../utils/formatPayrollAmount";
 import { Link, useOutletContext } from "react-router-dom";
 import { BriefcaseBusiness, CalendarDays, ShieldCheck, UserRound } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
@@ -12,22 +14,17 @@ const fieldValue = (value) =>
 
 const formatDate = (value) => {
   if (!value) return "Not provided";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Not provided";
-  return new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  }).format(date);
+  const date = parseISO(value.slice(0, 10));
+  return isValid(date) ? format(date, "dd MMM yyyy") : "Not provided";
 };
 
 const formatSalary = (value) => {
-  if (value === null || value === undefined || value === "") {
+  if (value === null || value === undefined || String(value).trim() === "") {
     return "Not provided";
   }
   const amount = Number(value);
   return Number.isFinite(amount)
-    ? new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(amount)
+    ? formatPayrollAmount(amount)
     : "Not provided";
 };
 
@@ -54,6 +51,10 @@ const MyProfile = () => {
   const { employee, profileLoading, profileError, refetchProfile } =
     useOutletContext() || {};
   const displayName = getEmployeeDisplayName(employee, user);
+  const roleDetails = [employee?.designation, employee?.department]
+    .map(value => value?.trim())
+    .filter(Boolean)
+    .join(" · ");
   const employmentStatus = employee?.status || "Not provided";
 
   if (profileLoading && !employee) {
@@ -98,11 +99,7 @@ const MyProfile = () => {
           <div className="employee-profile-banner__copy">
             <p className="employee-profile-banner__eyebrow">Employee profile</p>
             <h2>{displayName}</h2>
-            <p className="employee-profile-banner__role">
-              {fieldValue(employee.designation)}
-              <span aria-hidden="true">·</span>
-              {fieldValue(employee.department)}
-            </p>
+            {roleDetails && <p className="employee-profile-banner__role">{roleDetails}</p>}
             <div className="employee-profile-banner__meta">
               <span>
                 Employee ID: <strong>{fieldValue(employee.employeeId)}</strong>

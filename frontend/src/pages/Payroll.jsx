@@ -1,3 +1,10 @@
+import "../components/admin/Management.css";
+import ManagementDialog, { DeleteDialog } from "../components/admin/ManagementDialog";
+import { formatPayrollAmount as fmt } from '../utils/formatPayrollAmount';
+import { Badge, Empty } from '../components/employee/Portal';
+import { downloadPayslipPdf } from '../services/pdfApi';
+import { Download, Wallet, CalendarDays } from 'lucide-react';
+import { format, parse, parseISO } from 'date-fns';
 import { useState, useEffect, useCallback } from 'react';
 import {
   DollarSign, Users, TrendingUp, FileText, Plus, Eye,
@@ -8,11 +15,6 @@ import Payslip from '../components/common/Payslip';
 import { useAuth } from '../context/AuthContext';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-const fmt = (val) =>
-  new Intl.NumberFormat('en-IN', {
-    style: 'currency', currency: 'LKR', maximumFractionDigits: 2,
-  }).format(val || 0).replace('LKR', 'Rs.');
-
 const currentMonthStr = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -31,17 +33,17 @@ const monthLabel = (m) => {
 
 // ─── Stat Card ────────────────────────────────────────────────────────────────
 const StatCard = ({ icon: Icon, label, value, color }) => (
-  <div className="bg-white rounded-2xl shadow p-5 sm:p-6 flex items-center gap-4 sm:gap-5 min-w-0 w-full">
-    <div className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center flex-shrink-0 ${color}`}>
+  <div className="bg-white rounded-2xl shadow p-4 flex flex-wrap items-center gap-3 min-w-0 w-full">
+    <div className={`w-10 h-10 rounded-2xl flex items-center justify-center flex-shrink-0 ${color}`}>
       <Icon size={24} className="text-white" />
     </div>
 
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 grow">
       <p className="text-sm text-gray-500 leading-tight break-words">
         {label}
       </p>
       <p
-        className="text-base sm:text-lg xl:text-xl font-bold text-gray-800 mt-0.5 break-words"
+        className="text-base sm:text-lg font-bold text-gray-800 mt-0.5 break-words"
         title={value}
       >
         {value}
@@ -66,7 +68,7 @@ const StatusBadge = ({ status }) => {
 };
 
 // ─── Main Component ───────────────────────────────────────────────────────────
-const Payroll = () => {
+const PayrollManagement = () => {
   const { user } = useAuth();
   const isAdminOrHR = user?.role === 'Admin' || user?.role === 'HR';
 
@@ -90,6 +92,7 @@ const Payroll = () => {
     employeeId: '', month: currentMonthStr(),
     allowances: '', deductions: '', loans: '', tax: '', notes: '',
   });
+  const [reviewBulk, setReviewBulk] = useState(false);
   const [bulkForm, setBulkForm] = useState({
     month: currentMonthStr(), allowanceRate: '10', deductionRate: '0',
   });
@@ -97,7 +100,7 @@ const Payroll = () => {
     allowances: '', deductions: '', loans: '', tax: '', status: '', notes: '',
   });
   const [submitting, setSubmitting] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [requestedPage, setCurrentPage] = useState(1);
   const PAGE_SIZE = 10;
 
   // ── Fetch ──────────────────────────────────────────────────────────────────
@@ -140,11 +143,10 @@ const Payroll = () => {
 
   // ── Pagination ───────────────────────────────────────────────────────────
   const totalPages = Math.max(1, Math.ceil(payrolls.length / PAGE_SIZE));
+  const currentPage = Math.min(totalPages, requestedPage);
   const pageStart = (currentPage - 1) * PAGE_SIZE;
   const paginatedPayrolls = payrolls.slice(pageStart, pageStart + PAGE_SIZE);
 
-  useEffect(() => { setCurrentPage(1); }, [selectedMonth]);
-  useEffect(() => { if (currentPage > totalPages) setCurrentPage(totalPages); }, [totalPages, currentPage]);
 
   // ── Notifications ──────────────────────────────────────────────────────────
   const notify = (msg, isError = false) => {
@@ -179,8 +181,8 @@ const Payroll = () => {
   };
 
   // ── Bulk Generate ──────────────────────────────────────────────────────────
-  const handleBulkGenerate = async (e) => {
-    e.preventDefault();
+  const handleBulkGenerate = async () => {
+    if (submitting) return;
     setSubmitting(true);
     try {
       const res = await payrollAPI.generateBulk({
@@ -194,6 +196,7 @@ const Payroll = () => {
     } catch (err) {
       notify(err.response?.data?.message || 'Failed to generate bulk payroll.', true);
     } finally {
+      setReviewBulk(false);
       setSubmitting(false);
     }
   };
@@ -235,15 +238,11 @@ const Payroll = () => {
   };
 
   // ── Delete ─────────────────────────────────────────────────────────────────
-  const handleDelete = async (id, name) => {
-    if (!window.confirm(`Delete payroll record for ${name}? This cannot be undone.`)) return;
-    try {
-      await payrollAPI.delete(id);
-      notify('Payroll record deleted.');
-      fetchPayrolls();
-    } catch (err) {
-      notify(err.response?.data?.message || 'Failed to delete record.', true);
-    }
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const handleDelete = async () => {
+    await payrollAPI.delete(deleteTarget.id);
+    notify('Payroll record deleted.');
+    fetchPayrolls();
   };
 
   // ── View payslip ───────────────────────────────────────────────────────────
@@ -257,18 +256,27 @@ const Payroll = () => {
   const labelCls = "block text-sm font-medium text-gray-700 mb-1";
 
   return (
-    <div className="p-6 max-w-7xl mx-auto">
+    <div className="am am-pay">
+      {deleteTarget && (
+        <DeleteDialog title="Delete payroll record?" onClose={() => setDeleteTarget(null)} onConfirm={handleDelete}>
+          Delete the payroll record for {deleteTarget.name}?
+        </DeleteDialog>
+      )}
       {/* Page header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-        <h1 className="text-3xl font-bold text-gray-800">Payroll Management</h1>
+        <h1 className="text-3xl font-bold text-gray-800">Payroll · {monthLabel(selectedMonth)}</h1>
 
         <div className="flex flex-wrap items-center gap-3">
           {/* Month filter */}
           <div className="relative">
             <input
               type="month"
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
+              aria-label="Payroll month" value={selectedMonth}
+              onChange={event => {
+                if (!event.target.value) return;
+                setSelectedMonth(event.target.value);
+                setCurrentPage(1);
+              }}
               className="border border-gray-300 rounded-xl px-4 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 pr-10"
             />
           </div>
@@ -282,7 +290,7 @@ const Payroll = () => {
 
           {isAdminOrHR && (
             <button
-              onClick={() => setShowBulkModal(true)}
+              onClick={() => { setBulkForm(form => ({ ...form, month: selectedMonth })); setShowBulkModal(true); }}
               className="flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-xl text-sm font-medium hover:bg-emerald-700 transition"
             >
               <Users size={15} /> Bulk Generate
@@ -291,7 +299,7 @@ const Payroll = () => {
 
           {isAdminOrHR && (
             <button
-              onClick={() => setShowCreateModal(true)}
+              onClick={() => { setCreateForm(form => ({ ...form, month: selectedMonth })); setShowCreateModal(true); }}
               className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700 transition"
             >
               <Plus size={15} /> Add Payroll
@@ -315,8 +323,8 @@ const Payroll = () => {
       )}
 
       {/* Summary stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-        <StatCard icon={Users} label="Total Employees" value={summary?.totalEmployees ?? 0} color="bg-indigo-500" />
+      <div className="am-metrics mb-5">
+        <StatCard icon={Users} label="Monthly payroll records" value={summary?.totalEmployees ?? 0} color="bg-indigo-500" />
         <StatCard icon={DollarSign} label="Total Net Salary" value={fmt(summary?.totalNetSalary)} color="bg-emerald-500" />
         <StatCard icon={TrendingUp} label="Total Tax Deducted" value={fmt(summary?.totalTax)} color="bg-red-500" />
         <StatCard icon={FileText} label="Gross Payroll" value={fmt((summary?.totalBasicSalary || 0) + (summary?.totalAllowances || 0))} color="bg-amber-500" />
@@ -360,7 +368,7 @@ const Payroll = () => {
             <div className="w-8 h-8 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
           </div>
         ) : payrolls.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-gray-400">
+          <div className="flex flex-col items-center justify-center py-10 px-4 text-center text-gray-400">
             <DollarSign size={48} strokeWidth={1} className="mb-3" />
             <p className="text-lg font-medium">No payroll records for {monthLabel(selectedMonth)}</p>
             <p className="text-sm mt-1">
@@ -427,7 +435,7 @@ const Payroll = () => {
                           )}
                           {isAdminOrHR && (
                             <button
-                              onClick={() => handleDelete(p._id, fullName)}
+                              onClick={() => setDeleteTarget({ id: p._id, name: fullName })}
                               className="p-1.5 rounded-lg hover:bg-red-50 text-red-500 transition"
                               title="Delete"
                             >
@@ -450,7 +458,7 @@ const Payroll = () => {
             </span>
             <div className="flex items-center gap-1.5">
               <button
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
                 disabled={currentPage === 1}
                 className="px-3 py-1.5 rounded-lg border border-gray-300 text-sm disabled:opacity-40 hover:bg-gray-50 transition"
               >
@@ -468,7 +476,7 @@ const Payroll = () => {
                 </button>
               ))}
               <button
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                onClick={() => setCurrentPage(Math.min(totalPages, currentPage + 1))}
                 disabled={currentPage === totalPages}
                 className="px-3 py-1.5 rounded-lg border border-gray-300 text-sm disabled:opacity-40 hover:bg-gray-50 transition"
               >
@@ -569,15 +577,29 @@ const Payroll = () => {
               />
             </div>
 
+            {error && <p role="alert" className="text-red-700">{error}</p>}
             <ModalActions onCancel={() => setShowCreateModal(false)} submitting={submitting} label="Create Payroll" />
           </form>
         </Modal>
       )}
 
       {/* ── BULK MODAL ────────────────────────────────────────────────────────── */}
+      {reviewBulk && (
+        <ManagementDialog title="Generate payroll?" busy={submitting} onClose={() => setReviewBulk(false)}>
+          <strong>{monthLabel(bulkForm.month)}</strong>
+          <p className="my-3">All active employees without a record for this month will be included.</p>
+          <p>Allowances {Number(bulkForm.allowanceRate)}% · Deductions {Number(bulkForm.deductionRate)}%</p>
+          <div className="am-actions">
+            <button disabled={submitting} onClick={() => setReviewBulk(false)}>Back</button>
+            <button disabled={submitting} className="bg-indigo-600 text-white" onClick={handleBulkGenerate}>
+              {submitting ? "Generating…" : "Generate Payroll"}
+            </button>
+          </div>
+        </ManagementDialog>
+      )}
       {showBulkModal && (
         <Modal title="Bulk Generate Payroll" onClose={() => setShowBulkModal(false)}>
-          <form onSubmit={handleBulkGenerate} className="space-y-4">
+          <form onSubmit={event => { event.preventDefault(); setReviewBulk(true); }} className="space-y-4">
             <p className="text-sm text-gray-600">
               Generate payroll records for <strong>all active employees</strong> at once. Existing records for the chosen month are skipped.
             </p>
@@ -619,7 +641,8 @@ const Payroll = () => {
               Records are created with tax and loans set to 0. Use Edit on any record to add tax or loan deductions afterward.
             </div>
 
-            <ModalActions onCancel={() => setShowBulkModal(false)} submitting={submitting} label="Generate Payroll" color="emerald" />
+            {error && <p role="alert" className="text-red-700">{error}</p>}
+            <ModalActions onCancel={() => setShowBulkModal(false)} submitting={submitting} label="Review generation" />
           </form>
         </Modal>
       )}
@@ -698,6 +721,7 @@ const Payroll = () => {
               />
             </div>
 
+            {error && <p role="alert" className="text-red-700">{error}</p>}
             <ModalActions onCancel={() => setShowEditModal(false)} submitting={submitting} label="Save Changes" color="amber" />
           </form>
         </Modal>
@@ -717,7 +741,7 @@ const Modal = ({ title, onClose, children }) => (
     <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-auto">
       <div className="flex items-center justify-between px-6 py-4 border-b">
         <h2 className="text-lg font-semibold text-gray-800">{title}</h2>
-        <button onClick={onClose} className="p-2 hover:bg-gray-100 rounded-xl text-gray-500 transition">
+        <button aria-label="Close" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-xl text-gray-500 transition">
           <X size={18} />
         </button>
       </div>
@@ -735,7 +759,7 @@ const ModalActions = ({ onCancel, submitting, label, color = 'indigo' }) => {
   return (
     <div className="flex gap-3 pt-2">
       <button
-        type="button" onClick={onCancel}
+        type="button" disabled={submitting} onClick={onCancel}
         className="flex-1 py-2.5 border border-gray-300 rounded-xl text-sm font-medium hover:bg-gray-50 transition"
       >
         Cancel
@@ -750,4 +774,109 @@ const ModalActions = ({ onCancel, submitting, label, color = 'indigo' }) => {
   );
 };
 
-export default Payroll;
+const period = record => format(parse(record.month + ' ' + record.year, 'MMMM yyyy', new Date()), 'yyyy-MM');
+
+function EmployeePayroll() {
+  const [month, setMonth] = useState(currentMonthStr);
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [downloading, setDownloading] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const { data } = await payrollAPI.getAll();
+      setRecords([...(data.data || [])].sort((a, b) => period(b).localeCompare(period(a))));
+    } catch {
+      setError('Unable to load payslips. Please refresh.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { queueMicrotask(refresh); }, [refresh]);
+
+  const pay = records.find(row => period(row) === month);
+  const download = async () => {
+    setError('');
+    setDownloading(true);
+    try {
+      await downloadPayslipPdf(pay);
+    } catch {
+      setError('Unable to download this payslip. Please try again.');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <div className="ep ep-stack ep-pay">
+      <div className="ep-row">
+        <h2>Salary &amp; payslips</h2>
+        <div className="ep-tools">
+          <input type="month" aria-label="Salary month" className="ep-field" value={month}
+            onChange={event => setMonth(event.target.value || currentMonthStr())} />
+          <button className="ep-btn" onClick={refresh} disabled={loading} aria-label="Refresh payroll"><RefreshCw size={17} /></button>
+        </div>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      <section className="ep-panel">
+        {loading ? <Empty icon={Wallet}>Loading payslips…</Empty> : pay ? (
+          <>
+            <div className="ep-row">
+              <div>
+                <div className="ep-tools ep-sub"><Wallet size={18} />Net salary · {monthLabel(month)} <Badge status={pay.status} /></div>
+                <strong className="ep-net">{fmt(pay.netSalary)}</strong>
+              </div>
+              <button className="ep-btn primary" disabled={downloading} onClick={download}>
+                <Download size={17} />{downloading ? 'Downloading…' : 'Download payslip'}
+              </button>
+            </div>
+            <div className="ep-breakdown">
+              {[
+                ['Earnings', [['Basic salary', pay.basicSalary], ['Allowances', pay.allowances], ['Bonus', pay.bonus]]],
+                ['Deductions', [['Tax', pay.tax], ['Loans', pay.loans], ['Other deductions', pay.deductions]]],
+              ].map(([title, lines]) => (
+                <div key={title}>
+                  <h3>{title}</h3>
+                  <dl>{lines.map(([label, amount]) => (
+                    <div className="ep-row" key={label}><dt>{label}</dt><dd>{fmt(amount)}</dd></div>
+                  ))}</dl>
+                </div>
+              ))}
+            </div>
+            {pay.notes && <p className="ep-sub mt-4 break-words">{pay.notes}</p>}
+          </>
+        ) : !error && <Empty icon={FileText}>No payslip available for {monthLabel(month)}</Empty>}
+      </section>
+      <section className="ep-panel">
+        <h2>Payslip history</h2>
+        {records.length ? (
+          <div className="ep-table">
+            <table>
+              <thead><tr><th>Period</th><th>Payment date</th><th>Status</th><th>Net salary</th><th>Payslip</th></tr></thead>
+              <tbody>{records.map(row => (
+                <tr key={row._id}>
+                  <td>{monthLabel(period(row))}</td>
+                  <td>{row.paymentDate ? format(parseISO(row.paymentDate), 'dd MMM yyyy') : '—'}</td>
+                  <td><Badge status={row.status} /></td><td>{fmt(row.netSalary)}</td>
+                  <td><button className="ep-btn" onClick={() => {
+                    setMonth(period(row));
+                    document.querySelector('.ep-pay').scrollIntoView({ block: 'center' });
+                  }}><Eye size={16} />View</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : !loading && !error && <Empty icon={CalendarDays}>No salary records yet</Empty>}
+      </section>
+    </div>
+  );
+}
+
+export default function Payroll() {
+  const { user } = useAuth();
+  return user?.role === 'Employee' ? <EmployeePayroll /> : <PayrollManagement />;
+}

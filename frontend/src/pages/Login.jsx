@@ -13,6 +13,10 @@ const GOOGLE_ERROR_MESSAGES = {
   google_not_configured: "Google sign-in is not configured on the server environment variables (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET missing).",
   pending_approval: "Your account is pending admin approval. You can log in once an administrator approves your registration.",
   account_rejected: "Your registration request was rejected by an administrator.",
+  EMPLOYEE_LOGIN_TOO_EARLY: "Employee login is unavailable before 8:00 AM Sri Lanka time.",
+  EMPLOYEE_WORKING_HOURS_ENDED: "Employee working hours have ended. Login is available again at 8:00 AM.",
+  EARLY_CHECKOUT_RESTRICTION: "You checked out early today. Please log in again tomorrow at 8:00 AM.",
+  EMPLOYEE_SESSION_EXPIRED: "Your employee session has ended. Please sign in again.",
 };
 
 const Login = () => {

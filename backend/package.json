@@ -15,6 +15,11 @@
     "test:auth-security": "node --test tests/authSecurity.test.js",
     "test:employee-authorization": "node --test tests/employeeAuthorization.test.js",
     "test:attendance-authorization": "node --test tests/attendanceAuthorization.test.js",
+    "test:leave-authorization": "node --test tests/leaveManagementAuthorization.test.js",
+    "test:task-management": "node --test tests/taskManagementAuthorization.test.js",
+    "test:notification-authorization": "node --test tests/notificationAuthorization.test.js",
+    "test:working-hours": "node --test tests/workingHours.test.js",
+    "test:browser-backend": "node scripts/startIsolatedBrowserTestServer.js",
     "test:security": "npm run test:auth-security && npm run test:employee-authorization && npm run test:attendance-authorization"
   },
   "keywords": [],
@@ -23,16 +28,16 @@
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "cloudinary": "^2.10.0",
-    "compression": "^1.8.1",
+    "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.6.2",
-    "morgan": "^1.10.1",
-    "multer": "^2.1.1",
-    "nodemailer": "^9.0.1",
+    "mongoose": "^9.13.5",
+    "morgan": "^1.12.1",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.1.4",
     "pdfkit": "^0.18.0"
   },
   "devDependencies": {

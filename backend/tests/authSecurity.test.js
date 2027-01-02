@@ -7,6 +7,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import nodemailer from "nodemailer";
 import { MongoMemoryServer } from "mongodb-memory-server";
+import { connectToIsolatedMongo } from "./helpers/isolatedMongo.js";
 
 process.env.NODE_ENV = "test";
 const makeTestPassword = () => `${randomBytes(32).toString("hex")}A1!`;
@@ -17,6 +18,7 @@ process.env.EMAIL_PASS = randomBytes(32).toString("hex");
 process.env.GOOGLE_CLIENT_ID = randomBytes(16).toString("hex");
 process.env.GOOGLE_CLIENT_SECRET = randomBytes(32).toString("hex");
 process.env.GOOGLE_CALLBACK_URL = "http://127.0.0.1/api/auth/google/callback";
+process.env.SEMS_TEST_NOW = "2027-01-04T04:30:00.000Z";
 
 const sentMessages = [];
 let failEmailDelivery = false;
@@ -36,12 +38,16 @@ nodemailer.createTransport = (options) => {
   };
 };
 
-const [{ registerRoutes }, UserModule, getJwtSecretModule] = await Promise.all([
+const [{ registerRoutes }, UserModule, EmployeeModule, AttendanceModule, getJwtSecretModule] = await Promise.all([
   import("../routes/registerRoutes.js"),
   import("../models/User.js"),
+  import("../models/Employee.js"),
+  import("../models/Attendance.js"),
   import("../utils/jwtSecret.js"),
 ]);
 const User = UserModule.default;
+const Employee = EmployeeModule.default;
+const Attendance = AttendanceModule.default;
 const { getJwtSecret } = getJwtSecretModule;
 
 let mongo;
@@ -115,7 +121,7 @@ const createAdmin = async () => {
 
 before(async () => {
   mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  await connectToIsolatedMongo(mongo);
 
   app = express();
   app.set("trust proxy", 1);
@@ -190,6 +196,61 @@ test("email registration stays pending until an administrator approves it, then 
   });
   assert.equal(login.status, 200);
   assert.ok((await login.json()).token);
+  const employeeProfile = await Employee.findOne({ userId: pendingUser._id });
+  assert.ok(employeeProfile);
+  assert.equal(
+    await Attendance.countDocuments({ employee: employeeProfile._id }),
+    0
+  );
+});
+
+test("password login enforces exact employee boundaries and exempts administrators", async () => {
+  const password = makeTestPassword();
+  const employee = await User.create({
+    name: "Hours Test Employee",
+    email: "hours-boundary@example.test",
+    password: await bcrypt.hash(password, 4),
+    role: "Employee",
+    approvalStatus: "approved",
+  });
+  const adminPassword = makeTestPassword();
+  await User.create({
+    name: "Hours Test Admin",
+    email: "hours-admin@example.test",
+    password: await bcrypt.hash(adminPassword, 4),
+    role: "Admin",
+    approvalStatus: "approved",
+  });
+
+  const times = [
+    ["2027-01-04T02:29:59.000Z", 403],
+    ["2027-01-04T02:30:00.000Z", 200],
+    ["2027-01-04T02:45:00.000Z", 200],
+    ["2027-01-04T11:59:59.000Z", 200],
+    ["2027-01-04T12:00:00.000Z", 403],
+    ["2027-01-04T12:00:01.000Z", 403],
+  ];
+  for (const [now, expectedStatus] of times) {
+    process.env.SEMS_TEST_NOW = now;
+    const response = await request("/api/auth/login", {
+      ip: `192.0.2.${20 + times.indexOf(times.find((item) => item[0] === now))}`,
+      method: "POST",
+      body: JSON.stringify({ email: employee.email, password }),
+    });
+    assert.equal(response.status, expectedStatus, `login boundary ${now}`);
+    if (expectedStatus === 403) {
+      assert.match((await response.json()).code, /EMPLOYEE_/);
+    }
+  }
+
+  process.env.SEMS_TEST_NOW = "2027-01-04T02:29:59.000Z";
+  const adminLogin = await request("/api/auth/login", {
+    ip: "192.0.2.50",
+    method: "POST",
+    body: JSON.stringify({ email: "hours-admin@example.test", password: adminPassword }),
+  });
+  assert.equal(adminLogin.status, 200);
+  process.env.SEMS_TEST_NOW = "2027-01-04T04:30:00.000Z";
 });
 
 test("verified Google registration is pending, then the same Google identity can log in", async () => {
@@ -213,6 +274,35 @@ test("verified Google registration is pending, then the same Google identity can
   assert.equal(login.status, 302);
   assert.match(login.headers.get("location"), /auth%2Fgoogle%2Fcallback|auth\/google\/callback/);
   assert.equal(await User.countDocuments({ email: profile.email }), 1);
+});
+
+test("Google OAuth applies the same employee boundaries as password login", async () => {
+  const profile = {
+    id: "google-hours-boundary",
+    email: "google-hours-boundary@example.test",
+    email_verified: true,
+    name: "Google Hours Test",
+  };
+  await User.create({
+    name: profile.name,
+    email: profile.email,
+    googleId: profile.id,
+    role: "Employee",
+    approvalStatus: "approved",
+  });
+
+  process.env.SEMS_TEST_NOW = "2027-01-04T02:29:59.000Z";
+  const tooEarly = await googleCallback(profile, "192.0.2.60");
+  assert.match(tooEarly.headers.get("location"), /EMPLOYEE_LOGIN_TOO_EARLY/);
+
+  process.env.SEMS_TEST_NOW = "2027-01-04T02:30:00.000Z";
+  const allowed = await googleCallback(profile, "192.0.2.61");
+  assert.match(allowed.headers.get("location"), /auth%2Fgoogle%2Fcallback|auth\/google\/callback/);
+
+  process.env.SEMS_TEST_NOW = "2027-01-04T12:00:00.000Z";
+  const ended = await googleCallback(profile, "192.0.2.62");
+  assert.match(ended.headers.get("location"), /EMPLOYEE_WORKING_HOURS_ENDED/);
+  process.env.SEMS_TEST_NOW = "2027-01-04T04:30:00.000Z";
 });
 
 test("verified Google email links an existing account but never replaces a different Google identity", async () => {

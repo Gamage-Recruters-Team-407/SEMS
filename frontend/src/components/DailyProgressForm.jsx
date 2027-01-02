@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback } from "react";
 import toast from "react-hot-toast";
 import API from "../services/api";
 import { useAuth } from "../context/AuthContext";
@@ -14,7 +14,6 @@ import {
   History,
   XCircle,
   Calendar,
-  AlertCircle,
 } from "lucide-react";
 import MyDailyReportsHistory from "./MyDailyReportsHistory";
 
@@ -145,7 +144,7 @@ const emptyForm = () => ({
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-const DailyProgressForm = () => {
+const DailyProgressForm = ({ joiningDate }) => {
   const { user } = useAuth();
 
   const [collapsed, setCollapsed]   = useState(true);
@@ -453,7 +452,7 @@ const DailyProgressForm = () => {
           <div className="flex items-center gap-2">
             <span className="text-base">📅</span>
             <span>
-              Submitting Daily Report for missed/past date: <strong className="font-bold underline">{form.date}</strong>
+              Report date: <strong className="font-bold underline">{form.date}</strong>
             </span>
           </div>
           <button
@@ -466,279 +465,293 @@ const DailyProgressForm = () => {
         </div>
       )}
 
-      {/* Row 1 — Date / Name (locked) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <Field label="Date">
-          <input
-            type="date"
-            value={form.date}
-            onChange={(e) => handleDateChange(e.target.value)}
-            max={todayStr()}
-            className={`${inputCls()} bg-white`}
-          />
-        </Field>
-        <Field label="Full Name">
-          <input
-            type="text"
-            value={
-              user?.name ||
-              `${user?.firstName || ""} ${user?.lastName || ""}`.trim() ||
-              "—"
-            }
-            disabled
-            className="w-full border border-gray-200 rounded-xl px-4 py-2.5 bg-gray-50 text-gray-500 text-sm"
-          />
-        </Field>
-      </div>
-
-      {/* Row 2 — Times */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Field label="Start Time *" error={errors.startTime}>
-          <div className="flex gap-2 items-center mt-1">
-            <select
-              value={form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[0] : ""}
-              onChange={(e) => {
-                const hour = e.target.value;
-                const min = form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[1] : "00";
-                setField("startTime", hour ? `${hour}:${min}` : "");
-              }}
-              className={`${inputCls(errors.startTime)} bg-white`}
-            >
-              <option value="">Hour</option>
-              {Array.from({ length: 24 }, (_, i) => {
-                const h = String(i).padStart(2, "0");
-                return (
-                  <option key={h} value={h}>
-                    {h}
-                  </option>
-                );
-              })}
-            </select>
-            <span className="text-gray-500 font-bold">:</span>
-            <select
-              value={form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[1] : ""}
-              onChange={(e) => {
-                const min = e.target.value;
-                const hour = form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[0] : "08";
-                setField("startTime", min ? `${hour}:${min}` : "");
-              }}
-              className={`${inputCls(errors.startTime)} bg-white`}
-            >
-              <option value="">Minute</option>
-              {Array.from({ length: 60 }, (_, i) => {
-                const m = String(i).padStart(2, "0");
-                return (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                );
-              })}
-            </select>
+      <fieldset className="report-section report-details">
+        <legend>Report details</legend>
+        <div className="report-section-fields">
+          {/* Row 1 — Date / Name (locked) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Date">
+              <input
+                type="date"
+                value={form.date}
+                onChange={(e) => handleDateChange(e.target.value)}
+                max={todayStr()}
+                className={`${inputCls()} bg-white`}
+              />
+            </Field>
+            <Field label="Full Name">
+              <input
+                type="text"
+                value={
+                  user?.name ||
+                  `${user?.firstName || ""} ${user?.lastName || ""}`.trim() ||
+                  "—"
+                }
+                disabled
+                className="w-full border border-gray-200 rounded-xl px-4 py-2.5 bg-gray-50 text-gray-500 text-sm"
+              />
+            </Field>
           </div>
-        </Field>
-        <Field label="End Time (24hr) *" error={errors.endTime}>
-          <div className="flex gap-2 items-center mt-1">
-            <select
-              value={form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[0] : ""}
-              onChange={(e) => {
-                const hour = e.target.value;
-                const min = form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[1] : "00";
-                setField("endTime", hour ? `${hour}:${min}` : "");
-              }}
-              className={`${inputCls(errors.endTime)} bg-white`}
-            >
-              <option value="">Hour</option>
-              {Array.from({ length: 24 }, (_, i) => {
-                const h = String(i).padStart(2, "0");
-                return (
-                  <option key={h} value={h}>
-                    {h}
-                  </option>
-                );
-              })}
-            </select>
-            <span className="text-gray-500 font-bold">:</span>
-            <select
-              value={form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[1] : ""}
-              onChange={(e) => {
-                const min = e.target.value;
-                const hour = form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[0] : "12";
-                setField("endTime", min ? `${hour}:${min}` : "");
-              }}
-              className={`${inputCls(errors.endTime)} bg-white`}
-            >
-              <option value="">Minute</option>
-              {Array.from({ length: 60 }, (_, i) => {
-                const m = String(i).padStart(2, "0");
-                return (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
-        </Field>
-        <Field label="Total Hours Worked *" error={errors.totalHours}>
-          <input
-            type="text"
-            value={form.totalHours}
-            onChange={(e) => setField("totalHours", e.target.value)}
-            placeholder="e.g. 8.5 or 8h"
-            className={inputCls(errors.totalHours)}
-          />
-        </Field>
-      </div>
 
-      {/* Team / Position */}
-      <Field label="Team / Position *" error={errors.teamPosition}>
-        <div className="flex flex-wrap gap-2 mt-1">
-          {TEAM_POSITIONS.map((pos) => (
-            <button
-              key={pos}
-              type="button"
-              onClick={() => setField("teamPosition", pos)}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition ${
-                form.teamPosition === pos
-                  ? "bg-indigo-600 text-white border-indigo-600"
-                  : "bg-white text-gray-600 border-gray-300 hover:border-indigo-400"
-              }`}
-            >
-              {pos}
-            </button>
-          ))}
-        </div>
-      </Field>
-
-      {/* Worked on tasks today? */}
-      <Field label="Did you work on any task today? *">
-        <div className="flex gap-3 mt-1">
-          {[true, false].map((val) => (
-            <button
-              key={String(val)}
-              type="button"
-              onClick={() => setField("workedOnTasks", val)}
-              className={`px-5 py-2 rounded-lg text-sm font-medium border transition ${
-                form.workedOnTasks === val
-                  ? "bg-indigo-600 text-white border-indigo-600"
-                  : "bg-white text-gray-600 border-gray-300 hover:border-indigo-400"
-              }`}
-            >
-              {val ? "Yes" : "No"}
-            </button>
-          ))}
-        </div>
-      </Field>
-
-      {/* Task list */}
-      {form.workedOnTasks && (
-        <Field
-          label="Tasks Worked On *"
-          hint="Click the status badge to cycle: Pending → In Progress → Completed"
-          error={errors.tasks}
-        >
-          <div className="space-y-2 mt-1">
-            {form.tasks.map((task, idx) => (
-              <div key={idx} className="flex gap-2 items-start">
-                {/* Status select dropdown */}
+          {/* Row 2 — Times */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <Field label="Start Time *" error={errors.startTime}>
+              <div className="flex gap-2 items-center mt-1">
                 <select
-                  value={task.status}
-                  onChange={(e) => updateTaskField(idx, "status", e.target.value)}
-                  className="border border-gray-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 text-gray-700 font-medium transition"
+                  value={form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[0] : ""}
+                  onChange={(e) => {
+                    const hour = e.target.value;
+                    const min = form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[1] : "00";
+                    setField("startTime", hour ? `${hour}:${min}` : "");
+                  }}
+                  className={`${inputCls(errors.startTime)} bg-white`}
                 >
-                  {TASK_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {status}
-                    </option>
-                  ))}
+                  <option value="">Hour</option>
+                  {Array.from({ length: 24 }, (_, i) => {
+                    const h = String(i).padStart(2, "0");
+                    return (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    );
+                  })}
                 </select>
-
-                {/* Description */}
-                <input
-                  type="text"
-                  value={task.description}
-                  onChange={(e) => updateTaskField(idx, "description", e.target.value)}
-                  placeholder="Task description…"
-                  className="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
-                />
-
-                {/* Remove row */}
-                {form.tasks.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => removeTaskRow(idx)}
-                    className="p-2 text-gray-400 hover:text-red-500 transition"
-                    title="Remove task"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                )}
+                <span className="text-gray-500 font-bold">:</span>
+                <select
+                  value={form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[1] : ""}
+                  onChange={(e) => {
+                    const min = e.target.value;
+                    const hour = form.startTime && form.startTime.includes(":") ? form.startTime.split(":")[0] : "08";
+                    setField("startTime", min ? `${hour}:${min}` : "");
+                  }}
+                  className={`${inputCls(errors.startTime)} bg-white`}
+                >
+                  <option value="">Minute</option>
+                  {Array.from({ length: 60 }, (_, i) => {
+                    const m = String(i).padStart(2, "0");
+                    return (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
-            ))}
-
-            <button
-              type="button"
-              onClick={addTaskRow}
-              className="flex items-center gap-1.5 text-sm text-indigo-600 hover:text-indigo-800 font-medium mt-1"
-            >
-              <Plus size={15} /> Add another task
-            </button>
+            </Field>
+            <Field label="End Time (24hr) *" error={errors.endTime}>
+              <div className="flex gap-2 items-center mt-1">
+                <select
+                  value={form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[0] : ""}
+                  onChange={(e) => {
+                    const hour = e.target.value;
+                    const min = form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[1] : "00";
+                    setField("endTime", hour ? `${hour}:${min}` : "");
+                  }}
+                  className={`${inputCls(errors.endTime)} bg-white`}
+                >
+                  <option value="">Hour</option>
+                  {Array.from({ length: 24 }, (_, i) => {
+                    const h = String(i).padStart(2, "0");
+                    return (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    );
+                  })}
+                </select>
+                <span className="text-gray-500 font-bold">:</span>
+                <select
+                  value={form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[1] : ""}
+                  onChange={(e) => {
+                    const min = e.target.value;
+                    const hour = form.endTime && form.endTime.includes(":") ? form.endTime.split(":")[0] : "12";
+                    setField("endTime", min ? `${hour}:${min}` : "");
+                  }}
+                  className={`${inputCls(errors.endTime)} bg-white`}
+                >
+                  <option value="">Minute</option>
+                  {Array.from({ length: 60 }, (_, i) => {
+                    const m = String(i).padStart(2, "0");
+                    return (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </Field>
+            <Field label="Total Hours Worked *" error={errors.totalHours}>
+              <input
+                type="text"
+                value={form.totalHours}
+                onChange={(e) => setField("totalHours", e.target.value)}
+                placeholder="e.g. 8.5 or 8h"
+                className={inputCls(errors.totalHours)}
+              />
+            </Field>
           </div>
-        </Field>
-      )}
+        </div>
+      </fieldset>
 
-      {/* Challenges / Issues */}
-      <Field
-        label="Challenges / Issues Faced"
-        hint="Mention any blockers, errors, or difficulties you faced today."
-      >
-        <textarea
-          rows={3}
-          value={form.challengesIssues}
-          onChange={(e) => setField("challengesIssues", e.target.value)}
-          placeholder="e.g. Could not connect MongoDB Atlas due to firewall issue."
-          className={`${inputCls()} resize-y`}
-        />
-      </Field>
+      <fieldset className="report-section report-work">
+        <legend>Work completed</legend>
+        <div className="report-section-fields">
+          {/* Team / Position */}
+          <Field label="Team / Position *" error={errors.teamPosition}>
+            <div className="flex flex-wrap gap-2 mt-1">
+              {TEAM_POSITIONS.map((pos) => (
+                <button
+                  key={pos}
+                  type="button"
+                  onClick={() => setField("teamPosition", pos)}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition ${
+                    form.teamPosition === pos
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-white text-gray-600 border-gray-300 hover:border-indigo-400"
+                  }`}
+                >
+                  {pos}
+                </button>
+              ))}
+            </div>
+          </Field>
 
-      {/* Dependencies */}
-      <Field
-        label="Dependencies / Assistance Required"
-        hint="List if you need help, approvals, or inputs from others."
-      >
-        <textarea
-          rows={3}
-          value={form.dependenciesAssistance}
-          onChange={(e) => setField("dependenciesAssistance", e.target.value)}
-          placeholder="e.g. Waiting for API endpoint from backend team."
-          className={`${inputCls()} resize-y`}
-        />
-      </Field>
+          {/* Worked on tasks today? */}
+          <Field label="Did you work on any task today? *">
+            <div className="flex gap-3 mt-1">
+              {[true, false].map((val) => (
+                <button
+                  key={String(val)}
+                  type="button"
+                  onClick={() => setField("workedOnTasks", val)}
+                  className={`px-5 py-2 rounded-lg text-sm font-medium border transition ${
+                    form.workedOnTasks === val
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-white text-gray-600 border-gray-300 hover:border-indigo-400"
+                  }`}
+                >
+                  {val ? "Yes" : "No"}
+                </button>
+              ))}
+            </div>
+          </Field>
 
-      {/* Planned for tomorrow */}
-      <Field
-        label="Planned Tasks for Tomorrow"
-        hint="Write your plan in priority order."
-      >
-        <textarea
-          rows={3}
-          value={form.plannedTasksTomorrow}
-          onChange={(e) => setField("plannedTasksTomorrow", e.target.value)}
-          placeholder="e.g. Complete integration of login authentication."
-          className={`${inputCls()} resize-y`}
-        />
-      </Field>
+          {/* Task list */}
+          {form.workedOnTasks && (
+            <Field
+              label="Tasks Worked On *"
+              error={errors.tasks}
+            >
+              <div className="space-y-2 mt-1">
+                {form.tasks.map((task, idx) => (
+                  <div key={idx} className="report-entry flex gap-2 items-start">
+                    {/* Status select dropdown */}
+                    <select
+                      value={task.status}
+                      onChange={(e) => updateTaskField(idx, "status", e.target.value)}
+                      className="border border-gray-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 text-gray-700 font-medium transition"
+                    >
+                      {TASK_STATUSES.map((status) => (
+                        <option key={status} value={status}>
+                          {status}
+                        </option>
+                      ))}
+                    </select>
 
-      {/* Additional notes */}
-      <Field label="Additional Notes / Feedback">
-        <textarea
-          rows={2}
-          value={form.additionalNotes}
-          onChange={(e) => setField("additionalNotes", e.target.value)}
-          placeholder="Any extra information, suggestions, or feedback."
-          className={`${inputCls()} resize-y`}
-        />
-      </Field>
+                    {/* Description */}
+                    <input
+                      type="text"
+                      value={task.description}
+                      onChange={(e) => updateTaskField(idx, "description", e.target.value)}
+                      placeholder="Task description…"
+                      className="flex-1 min-w-0 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                    />
+
+                    {/* Remove row */}
+                    {form.tasks.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => removeTaskRow(idx)}
+                        className="p-2 text-gray-400 hover:text-red-500 transition"
+                        title="Remove task"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={addTaskRow}
+                  className="flex items-center gap-1.5 text-sm text-indigo-600 hover:text-indigo-800 font-medium mt-1"
+                >
+                  <Plus size={15} /> Add another task
+                </button>
+              </div>
+            </Field>
+          )}
+        </div>
+      </fieldset>
+
+      <fieldset className="report-section report-notes">
+        <legend>Notes and next steps</legend>
+        <div className="report-section-fields">
+          {/* Challenges / Issues */}
+          <Field
+            label="Challenges / Issues Faced"
+            hint="Mention any blockers, errors, or difficulties you faced today."
+          >
+            <textarea
+              rows={3}
+              value={form.challengesIssues}
+              onChange={(e) => setField("challengesIssues", e.target.value)}
+              placeholder="e.g. Could not connect MongoDB Atlas due to firewall issue."
+              className={`${inputCls()} resize-y`}
+            />
+          </Field>
+
+          {/* Dependencies */}
+          <Field
+            label="Dependencies / Assistance Required"
+            hint="List if you need help, approvals, or inputs from others."
+          >
+            <textarea
+              rows={3}
+              value={form.dependenciesAssistance}
+              onChange={(e) => setField("dependenciesAssistance", e.target.value)}
+              placeholder="e.g. Waiting for API endpoint from backend team."
+              className={`${inputCls()} resize-y`}
+            />
+          </Field>
+
+          {/* Planned for tomorrow */}
+          <Field
+            label="Planned Tasks for Tomorrow"
+            hint="Write your plan in priority order."
+          >
+            <textarea
+              rows={3}
+              value={form.plannedTasksTomorrow}
+              onChange={(e) => setField("plannedTasksTomorrow", e.target.value)}
+              placeholder="e.g. Complete integration of login authentication."
+              className={`${inputCls()} resize-y`}
+            />
+          </Field>
+
+          {/* Additional notes */}
+          <Field label="Additional Notes / Feedback">
+            <textarea
+              rows={3}
+              value={form.additionalNotes}
+              onChange={(e) => setField("additionalNotes", e.target.value)}
+              placeholder="Any extra information, suggestions, or feedback."
+              className={`${inputCls()} resize-y`}
+            />
+          </Field>
+        </div>
+      </fieldset>
 
       {/* Actions */}
       <div className="flex gap-3 pt-2">
@@ -773,7 +786,7 @@ const DailyProgressForm = () => {
 
     const report =
       weekReports.find((r) => r.date === day.dateStr) ||
-      (isToday && existing ? existing : null);
+      (existing?.date === day.dateStr ? existing : null);
     const isSubmitted = !!report;
 
     let status = "upcoming";
@@ -787,6 +800,7 @@ const DailyProgressForm = () => {
 
     return {
       ...day,
+      beforeJoining: !isSubmitted && joiningDate && day.dateStr < joiningDate,
       isToday,
       isPast,
       isFuture,
@@ -797,17 +811,14 @@ const DailyProgressForm = () => {
   });
 
   const submittedCount = weekStatusList.filter((d) => d.isSubmitted).length;
-  const missedCount = weekStatusList.filter((d) => d.status === "missed").length;
-  const upcomingCount = weekStatusList.filter((d) => d.status === "upcoming").length;
-
   // ─── Render ───────────────────────────────────────────────────────────────
   return (
-    <div className="mt-10 bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+    <div className="weekly-report bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
       {/* Card header — always visible */}
       <div className="p-5 sm:p-6 bg-white">
-        <div
+        <button type="button" aria-expanded={!collapsed}
           onClick={() => setCollapsed((c) => !c)}
-          className="flex items-center justify-between gap-4 cursor-pointer group select-none"
+          className="report-toggle w-full flex items-center justify-between gap-4 cursor-pointer group select-none"
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600 group-hover:bg-indigo-100 transition shrink-0">
@@ -815,9 +826,9 @@ const DailyProgressForm = () => {
             </div>
             <div className="text-left">
               <div className="flex items-center gap-2 flex-wrap">
-                <p className="font-semibold text-gray-800 text-base">Daily Progress Report</p>
+                <span className="font-semibold text-gray-800 text-base">Daily progress report</span>
                 <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-                  {submittedCount}/5 Submitted this week
+                  {submittedCount} submitted this week
                 </span>
               </div>
               <p className="text-xs text-gray-400 mt-0.5">
@@ -846,75 +857,24 @@ const DailyProgressForm = () => {
               {collapsed ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
             </div>
           </div>
-        </div>
-
-        {/* ─── Monday to Friday Weekly Tracker Strip ─────────────────── */}
-        <div className="mt-4 pt-3.5 border-t border-gray-100">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 mb-2.5">
-            <div className="flex items-center gap-1.5">
-              <Calendar size={13} className="text-indigo-600" />
-              <span className="text-xs font-semibold text-gray-700 uppercase tracking-wider">
-                Weekly Track (Mon – Fri)
-              </span>
-              <span className="text-[11px] text-gray-400">
-                · {workWeekDays[0]?.monthName} {workWeekDays[0]?.dayNum} – {workWeekDays[4]?.monthName} {workWeekDays[4]?.dayNum}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-3 text-[11px]">
-              <span className="flex items-center gap-1 font-medium text-emerald-700">
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                {submittedCount} Done
-              </span>
-              {missedCount > 0 && (
-                <span className="flex items-center gap-1 font-medium text-rose-600">
-                  <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                  {missedCount} Missed
-                </span>
-              )}
-              <span className="flex items-center gap-1 font-medium text-gray-400">
-                <span className="w-2 h-2 rounded-full bg-gray-300"></span>
-                {upcomingCount} Upcoming
-              </span>
-            </div>
+        </button>
+        <div className="mt-5 pt-4 border-t border-gray-100" aria-busy={weekLoading}>
+          <div className="ep-row mb-3">
+            <strong>This week</strong>
+            <span className="ep-sub">{workWeekDays[0].monthName} {workWeekDays[0].dayNum} – {workWeekDays[4].monthName} {workWeekDays[4].dayNum}</span>
           </div>
-
-          {/* 5-Day Mon to Fri Grid */}
-          <div className="grid grid-cols-5 gap-2 sm:gap-3">
-            {weekStatusList.map((day) => {
-              let cardStyle = "";
-              let icon = null;
-              let statusText = "";
-              let statusSubText = "";
-
-              if (day.status === "submitted") {
-                cardStyle = day.isToday
-                  ? "bg-emerald-50 border-emerald-300 ring-2 ring-emerald-400/30 text-emerald-900"
-                  : "bg-emerald-50/70 border-emerald-200 text-emerald-800";
-                icon = <CheckCircle size={14} className="text-emerald-600 shrink-0" />;
-                statusText = day.isToday ? "Submitted Today" : "Submitted";
-                statusSubText = day.report?.totalHours ? `${day.report.totalHours}` : "✓ Done";
-              } else if (day.status === "missed") {
-                cardStyle = "bg-rose-50/90 border-rose-300 text-rose-800 hover:border-rose-400 hover:ring-2 hover:ring-rose-400/40";
-                icon = <XCircle size={14} className="text-rose-500 shrink-0" />;
-                statusText = "Missed";
-                statusSubText = "Click to submit →";
-              } else if (day.status === "pending") {
-                cardStyle = "bg-amber-50 border-amber-300 ring-2 ring-amber-400/40 text-amber-900";
-                icon = <Clock size={14} className="text-amber-600 shrink-0 animate-pulse" />;
-                statusText = "Due Today";
-                statusSubText = "Fill report";
-              } else {
-                // upcoming
-                cardStyle = "bg-gray-50/70 border-gray-200/80 text-gray-400";
-                icon = <Calendar size={14} className="text-gray-300 shrink-0" />;
-                statusText = "Upcoming";
-                statusSubText = "Workday";
-              }
-
+          <div className="ep-week">
+            {weekStatusList.map(day => {
+              const [Icon, label] = day.beforeJoining ? [Calendar, "Before joining"] : {
+                submitted: [CheckCircle, "Submitted"],
+                missed: [XCircle, "Missed"],
+                pending: [Clock, "Due today"],
+                upcoming: [Calendar, "Upcoming"],
+              }[day.status];
               return (
-                <div
-                  key={day.dateStr}
+                <button type="button" key={day.dateStr}
+                  data-day={day.beforeJoining ? "prior" : day.status}
+                  aria-current={day.isToday ? "date" : undefined}
                   onClick={(e) => {
                     e.stopPropagation();
                     if (day.status === "upcoming") {
@@ -924,42 +884,15 @@ const DailyProgressForm = () => {
                     setCollapsed(false);
                     setActiveTab("form");
                     handleDateChange(day.dateStr);
-                    if (day.status === "missed") {
+                    if (day.status === "missed" && !day.beforeJoining) {
                       toast(`Opened report form for missed day: ${day.fullName} (${day.dateStr})`, { icon: '📝' });
                     }
                   }}
-                  className={`relative flex flex-col justify-between p-2 sm:p-2.5 rounded-xl border transition-all duration-200 select-none ${cardStyle} ${
-                    day.status !== "upcoming"
-                      ? "cursor-pointer hover:shadow-md hover:-translate-y-0.5"
-                      : "cursor-default"
-                  }`}
-                  title={
-                    day.status === "missed"
-                      ? `Click to submit missed report for ${day.fullName} (${day.dateStr})`
-                      : `${day.fullName} (${day.dateStr}) - ${statusText}`
-                  }
                 >
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-[11px] font-bold uppercase tracking-wider">
-                      {day.shortName}
-                    </span>
-                    <span className="text-[11px] font-semibold opacity-75">
-                      {day.dayNum}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-1.5 pt-1 border-t border-black/5">
-                    {icon}
-                    <div className="overflow-hidden min-w-0">
-                      <p className="text-[11px] font-semibold truncate leading-tight">
-                        {statusText}
-                      </p>
-                      <p className="text-[10px] opacity-70 truncate hidden sm:block">
-                        {statusSubText}
-                      </p>
-                    </div>
-                  </div>
-                </div>
+                  <strong>{day.shortName} {day.dayNum}</strong>
+                  <span><Icon size={15} />{label}</span>
+                  {day.report?.totalHours && <small>{day.report.totalHours}</small>}
+                </button>
               );
             })}
           </div>
@@ -981,7 +914,7 @@ const DailyProgressForm = () => {
               }`}
             >
               <ClipboardList size={16} />
-              Submit / Edit Report
+              Report form
             </button>
             <button
               type="button"

@@ -9,6 +9,10 @@ const ERROR_MESSAGES = {
   google_auth_failed: "Google sign-in failed. Please try again.",
   pending_approval: "Your account is pending admin approval. You can log in once an administrator approves your registration.",
   account_rejected: "Your registration request was rejected by an administrator.",
+  EMPLOYEE_LOGIN_TOO_EARLY: "Employee login is unavailable before 8:00 AM Sri Lanka time.",
+  EMPLOYEE_WORKING_HOURS_ENDED: "Employee working hours have ended. Login is available again at 8:00 AM.",
+  EARLY_CHECKOUT_RESTRICTION: "You checked out early today. Please log in again tomorrow at 8:00 AM.",
+  EMPLOYEE_SESSION_EXPIRED: "Your employee session has ended. Please sign in again.",
 };
 
 export default function GoogleAuthCallback() {
@@ -37,7 +41,7 @@ export default function GoogleAuthCallback() {
     try {
       const user = JSON.parse(decodeURIComponent(userRaw));
       localStorage.setItem("token", token);
-      localStorage.setItem("user", JSON.stringify(user));
+      localStorage.setItem("user", JSON.stringify({ ...user, signedInAt: Date.now() }));
       window.location.replace("/");
     } catch {
       navigate(

@@ -112,7 +112,7 @@ const CountdownPopup = ({
       <div className="absolute inset-0 bg-gray-900/60 backdrop-blur-md transition-all duration-300"></div>
 
       {/* Glassmorphism Card */}
-      <div className="relative bg-white/90 dark:bg-gray-900/90 border border-gray-200/50 dark:border-gray-800/50 shadow-2xl rounded-3xl max-w-md w-full p-8 text-center backdrop-blur-lg transform scale-100 transition-all duration-300">
+      <div className="relative bg-white/90 dark:bg-gray-900/90 border border-gray-200/50 dark:border-gray-800/50 shadow-2xl rounded-3xl max-w-md w-full max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain p-4 sm:p-8 text-center backdrop-blur-lg transform scale-100 transition-all duration-300">
         
         {/* Header Indicator */}
         <div className="flex justify-center mb-6">

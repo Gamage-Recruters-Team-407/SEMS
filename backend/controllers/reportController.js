@@ -53,13 +53,21 @@ const notifyPdfGenerated = async (userId, { title, message, type }) => {
   }
 };
 
+// Apply ownership before loading any salary data or generating notifications.
+async function payslipScope(user) {
+  if (["Admin", "HR"].includes(user.role)) return {};
+  const owner = await Employee.findOne({ userId: user._id }).select("_id").lean();
+  return { employee: owner ? owner._id : { $in: [] } };
+}
+
 // @desc    Download payslip PDF and notify user
 // @route   GET /api/notifications/reports/payslip/:payrollId
 export const downloadPayslipPdf = async (req, res) => {
   try {
-    const payroll = await Payroll.findById(req.params.payrollId).populate(
-      "employee"
-    );
+    const payroll = await Payroll.findOne({
+      _id: req.params.payrollId,
+      ...await payslipScope(req.user),
+    }).populate("employee");
 
     if (!payroll) {
       return res.status(404).json({
@@ -306,7 +314,7 @@ export const downloadDemoPayslipPdf = async (req, res) => {
 // @route   GET /api/notifications/reports/payrolls
 export const listPayrollsForPdf = async (req, res) => {
   try {
-    const payrolls = await Payroll.find()
+    const payrolls = await Payroll.find(await payslipScope(req.user))
       .populate("employee", "employeeId firstName lastName")
       .sort({ createdAt: -1 })
       .select("month netSalary employee createdAt")

@@ -16,12 +16,14 @@ import performanceRoutes from "./performanceRoutes.js";
 import dashboardRoutes from "./dashboardRoutes.js";
 import dailyReportRoutes from "./dailyReportRoutes.js";
 import issueRoutes from "./issueRoutes.js";
+import attendanceLifecycleRoutes from "./attendanceLifecycleRoutes.js";
 
 /**
  * Registers all application routes onto the given Express app instance.
  * Ensures server.js and app.js (Vercel) maintain complete route parity.
  */
 export const registerRoutes = (app) => {
+  app.use("/api/internal/attendance", attendanceLifecycleRoutes);
   // Google OAuth explicit routes
   app.get("/api/auth/google/status", getGoogleAuthStatus);
   app.get("/api/auth/google/callback", googleAuthRateLimit, handleGoogleCallback);

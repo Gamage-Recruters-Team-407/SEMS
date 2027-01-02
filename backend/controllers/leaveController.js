@@ -385,7 +385,7 @@ export const getAllLeaves =
       const leaves = await Leave.find()
         .populate(
           "employee",
-          "firstName lastName email department"
+          "firstName lastName email department employeeId profilePhoto"
         )
         .sort({ createdAt: -1 });
 

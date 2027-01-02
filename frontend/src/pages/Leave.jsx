@@ -1,16 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import "../components/admin/Management.css";
+import "../components/admin/AdminLeaveManagement.css";
+import { Stats } from '../components/employee/Portal';
+import AdminLeaveManagement from '../components/admin/AdminLeaveManagement';
+import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import API from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { ChevronLeft, ChevronRight, RotateCw, Trash2, Calendar as CalendarIcon, Table as TableIcon, CheckCircle2, Clock, XCircle, Ban } from 'lucide-react';
+import { ChevronLeft, ChevronRight, RotateCw, Trash2, Calendar as CalendarIcon, Table as TableIcon, CheckCircle2, Clock, XCircle } from 'lucide-react';
 
 const Leave = () => {
   const { user } = useAuth();
   const isAdminOrHR = user?.role === 'Admin' || user?.role === 'HR' || user?.role === 'Manager';
 
-  const [activeTab, setActiveTab] = useState('my'); // 'my' | 'manage'
+  const [activeTab, setActiveTab] = useState('requests');
 
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [requestsLoaded, setRequestsLoaded] = useState(false);
   const [leaves, setLeaves] = useState([]);
   const [allLeaves, setAllLeaves] = useState([]);
   const [currentPage, setCurrentPage] = useState(1);
@@ -22,6 +27,7 @@ const Leave = () => {
     return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   };
   const [manageFilterDate, setManageFilterDate] = useState(getLocalDateString());
+  const [manageStatus, setManageStatus] = useState('');
   const [manageSearchName, setManageSearchName] = useState('');
   const [viewMode, setViewMode] = useState('calendar'); // 'table' | 'calendar' (default to calendar view)
   const [calendarDate, setCalendarDate] = useState(new Date()); // Month currently being viewed in calendar
@@ -49,28 +55,32 @@ const Leave = () => {
   const [actionLoading, setActionLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  useEffect(() => {
-    fetchLeaves();
-    if (isAdminOrHR) fetchAllLeaves();
-  }, []);
-
-  const fetchLeaves = async () => {
+  const fetchLeaves = useCallback(async () => {
     try {
       const res = await API.get('/leaves/my-leaves');
       setLeaves(res.data);
+      setRequestsLoaded(true);
     } catch (err) {
       console.error(err);
     }
-  };
+  }, []);
 
-  const fetchAllLeaves = async () => {
+  const fetchAllLeaves = useCallback(async () => {
     try {
       const res = await API.get('/leaves/all');
       setAllLeaves(res.data);
     } catch (err) {
       console.error(err);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchLeaves();
+      if (isAdminOrHR) fetchAllLeaves();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [isAdminOrHR, fetchLeaves, fetchAllLeaves]);
 
   const calculateHours = (startTime, endTime) => {
     if (!startTime || !endTime) return '';
@@ -246,28 +256,14 @@ const Leave = () => {
 
   const validCoverDatesCount = getValidCoverDatesCount();
 
-  // Automatically synchronize weekendCoverDates slots with requiredWeekendCount
-  useEffect(() => {
-    if (durationInfo.extraDays > 0) {
-      if (formData.weekendCoverDates.length === 0) {
-        setFormData(prev => ({
-          ...prev,
-          weekendCoverDates: [{ date: '', notes: '', useCalendar: false }]
-        }));
-      } else if (formData.weekendCoverDates.length > durationInfo.requiredWeekendCount) {
-        // Trim slots so user cannot have more slots than the extra days count
-        setFormData(prev => ({
-          ...prev,
-          weekendCoverDates: prev.weekendCoverDates.slice(0, durationInfo.requiredWeekendCount)
-        }));
-      }
-    } else if (durationInfo.extraDays === 0 && formData.weekendCoverDates.length > 0) {
-      setFormData(prev => ({
-        ...prev,
-        weekendCoverDates: []
-      }));
-    }
-  }, [formData.startDate, formData.endDate, formData.leaveCategory, durationInfo.extraDays, durationInfo.requiredWeekendCount]);
+  // Keep existing dates when the quota changes and discard only excess slots.
+  const slots = formData.weekendCoverDates;
+  const required = durationInfo.requiredWeekendCount;
+  if (required > 0 && slots.length === 0) {
+    setFormData({ ...formData, weekendCoverDates: [{ date: '', notes: '', useCalendar: false }] });
+  } else if (slots.length > required) {
+    setFormData({ ...formData, weekendCoverDates: slots.slice(0, required) });
+  }
 
   const handleAddCoverDate = () => {
     // Restrict adding more weekend dates than the required extra days count
@@ -434,6 +430,7 @@ const Leave = () => {
   const openConfirm = (leave, status) => {
     setConfirmAction({
       id: leave._id,
+      request: leave,
       status,
       employeeName: leave.employee
         ? `${leave.employee.firstName || ''} ${leave.employee.lastName || ''}`.trim()
@@ -506,7 +503,7 @@ const Leave = () => {
     const employeeName = leave.employee
       ? `${leave.employee.firstName || ''} ${leave.employee.lastName || ''}`.trim()
       : '';
-    return employeeName.toLowerCase().includes(manageSearchName.trim().toLowerCase());
+    return (!manageStatus || leave.status === manageStatus) && employeeName.toLowerCase().includes(manageSearchName.trim().toLowerCase());
   });
 
   // Filtered by both employee search name and date (for table view)
@@ -621,40 +618,51 @@ const Leave = () => {
   };
 
   return (
-    <div className="p-8 max-w-7xl mx-auto">
-      <h1 className="text-3xl font-bold mb-8">Leave Management</h1>
+    <div className={user?.role === 'Employee' ? 'ep ep-leave' : 'am ep ep-leave'}>
+      {user?.role === 'Employee' ? (
+        requestsLoaded && <Stats items={[
+          [CalendarIcon, 'Requests', leaves.length],
+          [Clock, 'Pending', leaves.filter(l => l.status === 'Pending').length],
+          [CheckCircle2, 'Approved', leaves.filter(l => l.status === 'Approved').length],
+          [XCircle, 'Rejected', leaves.filter(l => l.status === 'Rejected').length],
+        ]} />
+      ) : null}
 
       {/* ── Tabs (Admin/HR only) ─────────────────────────────────────────── */}
       {isAdminOrHR && (
-        <div className="flex gap-2 mb-6 bg-white rounded-2xl shadow p-2 w-fit">
+        <div className="am-tabs leave-admin-tabs">
+          <button
+            onClick={() => setActiveTab('requests')}
+            className={`leave-admin__tab ${activeTab === 'requests' ? 'is-active' : ''}`}
+            aria-current={activeTab === 'requests' ? 'page' : undefined}
+          >
+            Leave Requests
+          </button>
+          <button
+            onClick={() => setActiveTab('calendar')}
+            className={`leave-admin__tab ${activeTab === 'calendar' ? 'is-active' : ''}`}
+            aria-current={activeTab === 'calendar' ? 'page' : undefined}
+          >
+            Team Calendar
+          </button>
           <button
             onClick={() => setActiveTab('my')}
-            className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition ${
-              activeTab === 'my' ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-50'
-            }`}
+            className={`leave-admin__tab ${activeTab === 'my' ? 'is-active' : ''}`}
+            aria-current={activeTab === 'my' ? 'page' : undefined}
           >
             My Leaves
           </button>
-          <button
-            onClick={() => {
-              setActiveTab('manage');
-              setViewMode('calendar');
-              setManageFilterDate(getLocalDateString());
-              setManageCurrentPage(1);
-            }}
-            className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition ${
-              activeTab === 'manage' ? 'bg-indigo-600 text-white' : 'text-gray-600 hover:bg-gray-50'
-            }`}
-          >
-            Manage Leave Requests
-          </button>
         </div>
+      )}
+
+      {isAdminOrHR && (activeTab === 'requests' || activeTab === 'calendar') && (
+        <AdminLeaveManagement activeView={activeTab} user={user} />
       )}
 
       {/* ── MY LEAVES TAB ─────────────────────────────────────────────────── */}
       {(!isAdminOrHR || activeTab === 'my') && (
         <>
-          <div className="bg-white rounded-2xl shadow p-6 mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div className="leave-tools bg-white rounded-2xl shadow p-6 mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <button
               onClick={() => setIsModalOpen(true)}
               className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-semibold transition duration-200 flex items-center gap-2"
@@ -695,7 +703,7 @@ const Leave = () => {
 
           {/* ── RECENT LEAVES ─────────────────────────────────────────────────── */}
           {leaves.length > 0 && (
-            <div className="mb-8">
+            <div className="recent-leave mb-8">
               <h2 className="text-lg font-semibold text-gray-700 mb-4">Recent Leaves</h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 {[...leaves]
@@ -767,7 +775,7 @@ const Leave = () => {
 
           {/* ── CALENDAR VIEW FOR MY LEAVES ──────────────────────────── */}
           {viewMode === 'calendar' && (
-            <div className="bg-white rounded-2xl shadow overflow-hidden p-6 space-y-6">
+            <div className="leave-calendar bg-white rounded-2xl shadow overflow-hidden p-6 space-y-6">
               {/* Calendar Month Navigation Header */}
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-gray-100">
                 <div className="flex items-center gap-3">
@@ -816,7 +824,7 @@ const Leave = () => {
 
               {/* Calendar Grid */}
               <div className="overflow-x-auto">
-                <div className="min-w-[700px]">
+                <div className="leave-grid min-w-[700px]">
                   <div className="grid grid-cols-7 gap-2 mb-2">
                     {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, idx) => (
                       <div
@@ -841,6 +849,15 @@ const Leave = () => {
                       return (
                         <div
                           key={idx}
+                          aria-current={isToday ? 'date' : undefined}
+                          role={dayLeaves.length ? 'button' : undefined}
+                          tabIndex={dayLeaves.length ? 0 : undefined}
+                          onKeyDown={event => {
+                            if (dayLeaves.length && ['Enter', ' '].includes(event.key)) {
+                              event.preventDefault();
+                              event.currentTarget.click();
+                            }
+                          }}
                           onClick={() => {
                             if (dayLeaves.length > 0) {
                               setSelectedDayLeaves({
@@ -849,7 +866,7 @@ const Leave = () => {
                               });
                             }
                           }}
-                          className={`min-h-[105px] p-2 rounded-xl border transition flex flex-col justify-between ${
+                          className={`leave-cell min-h-[105px] p-2 rounded-xl border transition flex flex-col justify-between ${
                             !isCurrentMonth
                               ? 'bg-gray-50/50 border-gray-100 opacity-40'
                               : isWeekend
@@ -924,7 +941,7 @@ const Leave = () => {
                             )}
                           </div>
 
-                          <div className="text-[9px] text-gray-400 text-right">
+                          <div className="leave-count text-[9px] text-gray-400 text-right">
                             {dayLeaves.length > 0 && `${dayLeaves.length} item(s)`}
                           </div>
                         </div>
@@ -1067,13 +1084,19 @@ const Leave = () => {
       {/* ── MANAGE LEAVE REQUESTS TAB (Admin/HR only) ───────────────────────── */}
       {isAdminOrHR && activeTab === 'manage' && (
         <div className="space-y-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white rounded-2xl shadow p-6 gap-4">
+          <div className="am-panel p-4 flex flex-wrap justify-between items-center gap-4">
             <div>
               <h2 className="text-xl font-bold text-gray-800">Leave Requests</h2>
-              <p className="text-gray-500 text-sm mt-1">Review and manage leave requests</p>
+              <p className="text-gray-500 text-sm">{viewMode === "table" ? filteredManageLeaves.length + " matching" : "Select a day for details"}</p>
             </div>
             
             <div className="flex items-center gap-3 w-full sm:w-auto flex-wrap">
+              <select aria-label="Request status" className="bg-white border py-2 px-3" value={manageStatus}
+                onChange={e => { setManageStatus(e.target.value); setManageCurrentPage(1); }}>
+                <option value="">All statuses</option>
+                {[...new Set(allLeaves.map(leave => leave.status).filter(Boolean))].sort().map(status =>
+                  <option key={status}>{status}</option>)}
+              </select>
               <input
                 type="search"
                 value={manageSearchName}
@@ -1087,7 +1110,7 @@ const Leave = () => {
               />
               <input
                 type="date"
-                value={manageFilterDate}
+                aria-label="Filter by date" value={manageFilterDate}
                 onChange={(e) => {
                   const val = e.target.value;
                   setManageFilterDate(val);
@@ -1173,7 +1196,7 @@ const Leave = () => {
 
           {/* ── CALENDAR VIEW ──────────────────────────────────────────────── */}
           {viewMode === 'calendar' && (
-            <div className="bg-white rounded-2xl shadow overflow-hidden p-6 space-y-6">
+            <div className="leave-calendar bg-white rounded-2xl shadow overflow-hidden p-6 space-y-6">
               {/* Calendar Month Navigation Header */}
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-gray-100">
                 <div className="flex items-center gap-3">
@@ -1222,7 +1245,7 @@ const Leave = () => {
 
               {/* Calendar Grid */}
               <div className="overflow-x-auto">
-                <div className="min-w-[700px]">
+                <div className="leave-grid">
                   {/* Weekday Names Header */}
                   <div className="grid grid-cols-7 gap-2 mb-2">
                     {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, idx) => (
@@ -1253,6 +1276,17 @@ const Leave = () => {
                       return (
                         <div
                           key={idx}
+                          aria-current={isToday ? 'date' : undefined}
+                          data-selected={isFilterSelected || undefined}
+                          role={dayLeaves.length ? 'button' : undefined}
+                          tabIndex={dayLeaves.length ? 0 : undefined}
+                          aria-label={dateYMD + ", " + dayLeaves.length + " requests"}
+                          onKeyDown={event => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              event.currentTarget.click();
+                            }
+                          }}
                           onClick={() => {
                             if (dayLeaves.length > 0) {
                               setSelectedDayLeaves({
@@ -1261,7 +1295,7 @@ const Leave = () => {
                               });
                             }
                           }}
-                          className={`min-h-[110px] p-2 rounded-xl border transition flex flex-col justify-between ${
+                          className={`leave-cell min-h-[110px] p-2 rounded-xl border transition flex flex-col justify-between ${
                             !isCurrentMonth
                               ? 'bg-gray-50/50 border-gray-100 opacity-40'
                               : isWeekend
@@ -1343,7 +1377,7 @@ const Leave = () => {
                             )}
                           </div>
 
-                          <div className="text-[9px] text-gray-400 text-right">
+                          <div className="leave-count text-[9px] text-gray-400 text-right">
                             {dayLeaves.length > 0 && `${dayLeaves.length} on leave/cover`}
                           </div>
                         </div>
@@ -1391,11 +1425,11 @@ const Leave = () => {
                           {leave.leaveCategory === 'Half Day' && ' (Half Day)'}
                           {leave.leaveCategory === 'Short Leave' && ' (Short Leave)'}
                         </td>
-                        <td className="px-6 py-4">{new Date(leave.startDate).toLocaleDateString()}</td>
+                        <td className="px-6 py-4">{new Date(leave.startDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</td>
                         <td className="px-6 py-4">
                           {leave.leaveCategory === 'Half Day' || leave.leaveCategory === 'Short Leave'
                             ? '—'
-                            : new Date(leave.endDate).toLocaleDateString()}
+                            : new Date(leave.endDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
                         </td>
                         <td className="px-6 py-4 text-center font-medium">
                           {leave.leaveCategory === 'Half Day' || leave.leaveCategory === 'Short Leave'
@@ -1425,7 +1459,7 @@ const Leave = () => {
                           )}
                         </td>
                         <td className="px-6 py-4 text-center">
-                          {leave.createdAt ? new Date(leave.createdAt).toLocaleDateString() : '—'}
+                          {leave.createdAt ? new Date(leave.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}
                         </td>
                         <td className="px-6 py-4 text-center">
                           {leave.createdAt
@@ -1716,13 +1750,14 @@ const Leave = () => {
       {/* ── APPLY NEW LEAVE MODAL ─────────────────────────────────────────── */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl mx-4 max-h-[90vh] flex flex-col overflow-hidden">
+          <div role="dialog" aria-modal="true" aria-labelledby="leave-title" className="leave-form bg-white rounded-2xl shadow-2xl w-full max-w-2xl mx-4 max-h-[90vh] flex flex-col overflow-hidden">
             {/* Modal Header (Sticky) */}
             <div className="sticky top-0 z-20 bg-white px-8 py-5 border-b border-gray-100 flex justify-between items-center shrink-0">
-              <h2 className="text-2xl font-semibold text-gray-900">Apply New Leave</h2>
+              <h2 id="leave-title" className="text-2xl font-semibold text-gray-900">Apply New Leave</h2>
               <button 
                 type="button"
-                onClick={closeModal} 
+                onClick={closeModal}
+                aria-label="Close leave application"
                 className="text-gray-400 hover:text-gray-700 text-3xl leading-none transition"
               >
                 ×
@@ -1730,7 +1765,7 @@ const Leave = () => {
             </div>
 
             {/* Scrollable Body */}
-            <div className="p-8 pt-6 overflow-y-auto flex-1">
+            <div className="leave-body min-h-0 p-8 pt-6 overflow-y-auto overscroll-contain flex-1">
               {/* Dynamic Categories Tabs */}
               <div className="flex gap-2 mb-6 bg-gray-100 rounded-xl p-1.5 w-full">
                 {['Full Day', 'Half Day', 'Short Leave'].map((cat) => (
@@ -1757,7 +1792,7 @@ const Leave = () => {
               </div>
 
               {error && <p className="text-red-500 mb-4">{error}</p>}
-              <form onSubmit={handleSubmit} className="space-y-6">
+              <form id="leave-application" onSubmit={handleSubmit} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className={formData.leaveCategory === 'Half Day' ? '' : 'md:col-span-2'}>
                     <label className="block text-sm font-medium text-gray-700 mb-2">Leave Type <span className="text-red-500">*</span></label>
@@ -2100,22 +2135,23 @@ const Leave = () => {
                   <input type="file" onChange={handleFileChange} accept=".pdf,.jpg,.jpeg,.png" className="w-full border border-gray-300 rounded-xl px-4 py-3 file:mr-4 file:py-2 file:px-6 file:rounded-xl file:border-0 file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100" />
                   <p className="text-xs text-gray-500 mt-1">You can upload medical certificate, documents etc. (PDF, JPG, PNG)</p>
                 </div>
-                <div className="flex gap-4 pt-4">
-                  <button type="button" onClick={closeModal} className="flex-1 py-3 border border-gray-300 rounded-xl font-medium hover:bg-gray-50 transition">Cancel</button>
-                  <button
-                    type="submit"
-                    disabled={isSubmitting || (durationInfo.extraDays > 0 && validCoverDatesCount < durationInfo.requiredWeekendCount)}
-                    className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 disabled:cursor-not-allowed text-white font-semibold py-3 rounded-xl transition shadow-sm"
-                    title={
-                      durationInfo.extraDays > 0 && validCoverDatesCount < durationInfo.requiredWeekendCount
-                        ? `Please select ${durationInfo.requiredWeekendCount - validCoverDatesCount} more valid weekend cover date(s) to submit`
-                        : 'Submit Application'
-                    }
-                  >
-                    {isSubmitting ? 'Submitting...' : 'Submit Application'}
-                  </button>
-                </div>
               </form>
+            </div>
+            <div className="leave-actions sticky bottom-0 flex shrink-0 gap-3 border-t border-gray-100 bg-white px-8 py-4">
+              <button type="button" onClick={closeModal} className="flex-1 py-3 border border-gray-300 rounded-xl font-medium hover:bg-gray-50 transition">Cancel</button>
+              <button
+                type="submit"
+                form="leave-application"
+                disabled={isSubmitting || (durationInfo.extraDays > 0 && validCoverDatesCount < durationInfo.requiredWeekendCount)}
+                className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-300 disabled:cursor-not-allowed text-white font-semibold py-3 rounded-xl transition shadow-sm"
+                title={
+                  durationInfo.extraDays > 0 && validCoverDatesCount < durationInfo.requiredWeekendCount
+                    ? `Please select ${durationInfo.requiredWeekendCount - validCoverDatesCount} more valid weekend cover date(s) to submit`
+                    : 'Submit Application'
+                }
+              >
+                {isSubmitting ? 'Submitting...' : 'Submit Application'}
+              </button>
             </div>
           </div>
         </div>
@@ -2155,6 +2191,11 @@ const Leave = () => {
               )}?
               {confirmAction.status === 'Deleted' && ' This action cannot be undone.'}
             </p>
+            {isAdminOrHR && (
+              <p className="bg-gray-50 rounded-xl p-3 mb-4">
+                {confirmAction.request.leaveType} · {new Date(confirmAction.request.startDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+              </p>
+            )}
             <div className="flex gap-4">
               <button
                 onClick={closeConfirm}

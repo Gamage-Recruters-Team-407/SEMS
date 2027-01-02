@@ -1,7 +1,8 @@
-import { useState, useRef, useCallback } from "react";
+import EmployeeDialog from "./EmployeeDialog";
+import { useState, useRef } from "react";
 import {
-  X, Upload, CloudUpload, Loader2, AlertCircle, CheckCircle,
-  FileSpreadsheet, ArrowRight, ArrowLeft, ChevronDown, Check,
+  X, CloudUpload, Loader2, AlertCircle, CheckCircle,
+  FileSpreadsheet, ArrowRight, ArrowLeft, Check,
 } from "lucide-react";
 import api from "../services/api";
 
@@ -19,7 +20,6 @@ const EMPLOYEE_FIELDS = [
   { key: "status", label: "Status" },
 ];
 
-const FIELD_KEYS = EMPLOYEE_FIELDS.map((f) => f.key);
 
 // ─── CSV parsing ──────────────────────────────────────────────────────────────
 const parseCSV = (text) => {
@@ -160,10 +160,10 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
     reader.readAsText(f);
   };
 
-  const handleDrop = useCallback((e) => {
+  const handleDrop = (e) => {
     e.preventDefault();
     handleFile(e.dataTransfer.files[0]);
-  }, []);
+  };
 
   // Build mapped rows for preview
   const mappedRows = csvData.rows.map((row) => {
@@ -209,19 +209,15 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      style={{ backgroundColor: "rgba(0,0,0,0.5)", backdropFilter: "blur(4px)" }}
-      onClick={(e) => e.target === e.currentTarget && handleClose()}
-    >
-      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+    <EmployeeDialog title="Import employees" busy={importing} onClose={handleClose}>
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100 flex-shrink-0">
           <div>
             <h2 className="text-xl font-bold text-gray-900">Import Employees from CSV</h2>
             <p className="text-sm text-gray-500 mt-0.5">Bulk-add employees by uploading a CSV file.</p>
           </div>
-          <button onClick={handleClose} className="p-2 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition">
+          <button aria-label="Close import" onClick={handleClose} className="p-2 rounded-lg hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition">
             <X size={20} />
           </button>
         </div>
@@ -242,8 +238,15 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
               <div
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={handleDrop}
+                tabIndex={0} role="button" aria-label="Choose a CSV file"
+                onKeyDown={event => {
+                  if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
+                    event.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
                 onClick={() => fileInputRef.current?.click()}
-                className={`border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all ${
+                className={`border-2 border-dashed rounded-xl p-5 flex flex-col items-center justify-center gap-3 cursor-pointer transition-all ${
                   file ? "border-emerald-400 bg-emerald-50" : "border-gray-200 bg-gray-50 hover:border-indigo-400 hover:bg-indigo-50/40"
                 }`}
               >
@@ -297,14 +300,14 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
               {/* Column mapping */}
               <div>
                 <p className="text-xs font-bold text-gray-500 uppercase tracking-widest mb-2">Column Mapping</p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {csvData.headers.map((h, i) => (
                     <div key={i} className="flex items-center gap-2">
                       <span className="text-xs text-gray-600 truncate flex-1" title={h}>{h}</span>
                       <span className="text-xs text-gray-300">→</span>
-                      <div className="relative flex-1">
+                      <div className="relative w-3/5">
                         <select
-                          value={columnMap[i] || "skip"}
+                          aria-label={`Map CSV column ${h}`} value={columnMap[i] || "skip"}
                           onChange={(e) => setColumnMap({ ...columnMap, [i]: e.target.value })}
                           className="w-full px-2 py-1.5 text-xs border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none appearance-none"
                         >
@@ -315,7 +318,6 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
                             </option>
                           ))}
                         </select>
-                        <ChevronDown size={12} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
                       </div>
                     </div>
                   ))}
@@ -333,7 +335,7 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
 
               {/* Preview table */}
               <div className="border border-gray-100 rounded-xl overflow-hidden">
-                <div className="overflow-x-auto max-h-60">
+                <div role="region" tabIndex={0} aria-label="CSV preview" className="overflow-x-auto max-h-60">
                   <table className="w-full text-xs">
                     <thead className="bg-gray-50 sticky top-0">
                       <tr>
@@ -355,7 +357,8 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
                             <td className="px-3 py-2 text-gray-400">{i + 1}</td>
                             <td className="px-3 py-2">
                               {hasError ? (
-                                <span title={errs.join(", ")} className="cursor-help">
+                                <span className="flex items-center gap-1 text-xs text-red-700 min-w-36">
+                                  {errs.join(", ")}
                                   <AlertCircle size={13} className="text-red-500" />
                                 </span>
                               ) : (
@@ -363,7 +366,7 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
                               )}
                             </td>
                             {EMPLOYEE_FIELDS.filter((f) => Object.values(columnMap).includes(f.key)).map((f) => (
-                              <td key={f.key} className="px-3 py-2 text-gray-700 truncate max-w-[120px]">
+                              <td key={f.key} className="px-3 py-2 text-gray-700 whitespace-nowrap">
                                 {row[f.key] || "—"}
                               </td>
                             ))}
@@ -448,7 +451,7 @@ const CSVImportModal = ({ isOpen, onClose, onSuccess }) => {
           )}
         </div>
       </div>
-    </div>
+    </EmployeeDialog>
   );
 };
 

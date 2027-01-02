@@ -81,7 +81,7 @@ function DashboardPreview() {
       <div className="preview-window">
         <div className="preview-topbar">
           <span className="preview-brand-mark" aria-hidden="true">
-            <img src="/branding/sems-logo.png" alt="" />
+            <img src="/branding/sems-icon.png" alt="" />
           </span>
           <span className="preview-workspace">Workspace overview</span>
           <span className="preview-sample-label">Sample data</span>

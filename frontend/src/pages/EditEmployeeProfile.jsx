@@ -198,20 +198,6 @@ const EditEmployeeProfile = () => {
 
   return (
     <section className="employee-profile-page employee-profile-edit">
-      <div className="employee-profile-edit__intro">
-        <div>
-          <p className="employee-profile-eyebrow">Personal details</p>
-          <h2>Edit Profile</h2>
-          <p>Update the contact information available for your account.</p>
-        </div>
-        <Link
-          className="employee-profile-button employee-profile-button--secondary"
-          to="/my-profile"
-        >
-          Cancel
-        </Link>
-      </div>
-
       <div className="employee-profile-edit-grid">
         <form className="employee-profile-card employee-profile-edit-form" onSubmit={handleSubmit}>
           <div className="employee-profile-card__heading">

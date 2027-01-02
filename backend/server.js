@@ -7,6 +7,7 @@ import { connectDB } from "./config/db.js";
 import { corsOptions } from "./config/corsConfig.js";
 import { registerRoutes } from "./routes/registerRoutes.js";
 import { getJwtSecret } from "./utils/jwtSecret.js";
+import { startAttendanceLifecycleScheduler } from "./services/attendanceLifecycleService.js";
 
 dotenv.config();
 getJwtSecret();
@@ -44,6 +45,7 @@ const startServer = async () => {
 
     serverInstance = app.listen(PORT, HOST, () => {
       console.log(`Server running on http://${HOST}:${PORT}`);
+      startAttendanceLifecycleScheduler();
     });
 
     serverInstance.on("error", (err) => {

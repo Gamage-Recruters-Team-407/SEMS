@@ -103,17 +103,17 @@
   height: 44px;
   flex: 0 0 52px;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   overflow: hidden;
 }
 
 .employee-workspace__brand-mark img {
   display: block;
-  width: auto;
-  height: 44px;
-  max-width: none;
+  width: 34px;
+  height: 36px;
+  max-width: 100%;
   object-fit: contain;
-  object-position: left center;
+  object-position: center;
 }
 
 .employee-workspace[data-collapsed="true"] .employee-workspace__brand {
@@ -560,6 +560,80 @@
   cursor: not-allowed;
 }
 
+.employee-checkout-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  border: 1px solid rgba(15, 39, 71, 0.14);
+  border-radius: 16px;
+  background: var(--sems-color-white);
+  box-shadow: 0 24px 70px rgba(7, 28, 61, 0.24);
+  color: var(--sems-color-navy);
+  font-weight: 400;
+  white-space: normal;
+}
+
+.employee-checkout-dialog::backdrop {
+  background: rgba(7, 28, 61, 0.54);
+  backdrop-filter: blur(3px);
+}
+
+.employee-checkout-dialog__content {
+  padding: 24px;
+}
+
+.employee-checkout-dialog__content h2 {
+  margin: 0;
+  color: var(--sems-color-navy);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.employee-checkout-dialog__content p {
+  margin: 12px 0 22px;
+  color: var(--sems-color-slate);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.employee-checkout-dialog__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.employee-checkout-dialog__actions button {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.employee-checkout-dialog__actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.employee-checkout-dialog__cancel {
+  border-color: rgba(100, 116, 139, 0.3) !important;
+  background: var(--sems-color-white);
+  color: var(--sems-color-navy);
+}
+
+.employee-checkout-dialog__confirm {
+  background: var(--sems-color-blue);
+  color: var(--sems-color-white);
+}
+
+.employee-checkout-dialog__confirm:hover:not(:disabled) {
+  background: var(--sems-color-navy);
+}
+
 .employee-workspace-attendance__message {
   position: absolute;
   top: calc(100% + 7px);
@@ -611,6 +685,19 @@
   background: #15803d;
 }
 
+.employee-workspace__presence--offline > span:first-child,
+.employee-workspace__presence--unavailable > span:first-child {
+  background: #64748b;
+}
+
+.employee-workspace__presence--connecting > span:first-child {
+  background: var(--sems-color-blue);
+}
+
+.employee-workspace__presence--reconnecting > span:first-child {
+  background: #d97706;
+}
+
 .employee-workspace__presence--break > span:first-child {
   background: var(--sems-color-cyan);
 }
@@ -619,6 +706,11 @@
   color: var(--sems-color-navy);
   font-size: 11px;
   font-weight: 600;
+}
+
+.employee-workspace__presence small {
+  color: var(--sems-color-slate);
+  font-size: 10px;
 }
 
 .employee-workspace__header-actions {
@@ -792,8 +884,9 @@
   height: 38px;
   flex: 0 0 44px;
   align-items: center;
+  justify-content: center;
   overflow: hidden;
-  padding-left: 1px;
+  padding: 4px;
   border: 1px solid rgba(245, 248, 252, 0.48);
   border-radius: 8px;
   background: var(--sems-color-white);
@@ -801,11 +894,11 @@
 
 .employee-workspace__footer-logo img {
   display: block;
-  width: auto;
-  height: 36px;
-  max-width: none;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
   object-fit: contain;
-  object-position: left center;
+  object-position: center;
 }
 
 .employee-workspace__footer p {
@@ -815,65 +908,50 @@
   text-align: right;
 }
 
-.employee-sound-control {
-  position: fixed;
-  right: 20px;
-  bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  z-index: 40;
-  display: inline-grid;
-  width: 48px;
-  height: 48px;
-  place-items: center;
-  border: 1px solid rgba(245, 248, 252, 0.44);
-  border-radius: 15px;
-  background: var(--sems-color-blue);
-  box-shadow: 0 8px 20px rgba(7, 28, 61, 0.22);
-  color: var(--sems-color-white);
-  cursor: pointer;
-  transition:
-    background-color 180ms ease,
-    box-shadow 180ms ease,
-    transform 180ms ease;
+.employee-break-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 14px;
+  padding: 6px clamp(14px, 2.2vw, 32px);
+  background: white;
+  border-bottom: 1px solid #dee7f1;
+  color: #50647c;
+  font: 500 13px/1.4 Inter, "Segoe UI", sans-serif;
 }
 
-.employee-sound-control:hover {
-  background: var(--sems-color-navy);
-  box-shadow: 0 10px 23px rgba(7, 28, 61, 0.27);
-  transform: translateY(-2px);
+.employee-break-options {
+  margin-right: auto;
 }
 
-.employee-sound-control:focus-visible {
-  outline: 3px solid var(--sems-color-cyan);
-  outline-offset: 3px;
+.employee-break-tools .employee-break-notice {
+  order: 2;
+  flex-basis: 100%;
+  overflow-wrap: anywhere;
 }
 
-.employee-sound-control::after {
-  position: absolute;
-  right: calc(100% + 9px);
-  padding: 6px 9px;
-  border: 1px solid rgba(245, 248, 252, 0.14);
-  border-radius: 7px;
-  background: var(--sems-color-navy);
-  color: var(--sems-color-white);
-  content: attr(data-tooltip);
-  font-family: var(--sems-font-family);
-  font-size: 11px;
+.employee-break-countdown {
+  color: #0a2242;
   font-weight: 600;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 150ms ease;
-  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
-.employee-sound-control:hover::after,
-.employee-sound-control:focus-visible::after {
-  opacity: 1;
+.employee-sound-control {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: #f0f5fa;
+  color: #1465ce;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
 }
 
-.employee-workspace:has(.employee-profile-edit:focus-within) .employee-sound-control {
-  opacity: 0;
-  pointer-events: none;
-}
+.employee-sound-control[aria-pressed="false"] { color: #50647c; }
+.employee-sound-control:hover { background: #1465ce; color: white; }
+.employee-sound-control:focus-visible { outline: 2px solid #1465ce; outline-offset: 2px; }
 
 .employee-workspace__drawer-backdrop {
   display: none;
@@ -1179,7 +1257,8 @@
   }
 
   .employee-workspace__footer-logo img {
-    height: 32px;
+    width: 100%;
+    height: 100%;
   }
 
   .employee-workspace__footer p {
@@ -1187,12 +1266,7 @@
     text-align: center;
   }
 
-  .employee-sound-control {
-    right: 14px;
-    bottom: calc(148px + env(safe-area-inset-bottom, 0px));
-    width: 46px;
-    height: 46px;
-  }
+
 }
 
 @media (max-width: 359px) {

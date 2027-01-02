@@ -6,9 +6,12 @@ import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { MongoMemoryServer } from "mongodb-memory-server";
+import { connectToIsolatedMongo } from "./helpers/isolatedMongo.js";
 
 process.env.NODE_ENV = "test";
+process.env.SEMS_TEST_NOW = "2027-01-04T04:30:00.000Z";
 process.env.JWT_SECRET = randomBytes(32).toString("hex");
+process.env.EMAIL_ENABLED = "false";
 
 const [{ registerRoutes }, UserModule, EmployeeModule, TaskModule] = await Promise.all([
   import("../routes/registerRoutes.js"),
@@ -66,7 +69,14 @@ const createAccount = async (role, overrides = {}) => {
   return {
     user,
     employee,
-    token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "10m" }),
+    token: jwt.sign(
+      {
+        id: user._id,
+        iat: Math.floor(new Date(process.env.SEMS_TEST_NOW).getTime() / 1000),
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: "10m" }
+    ),
   };
 };
 
@@ -77,7 +87,7 @@ const responseJson = async (response) => ({
 
 before(async () => {
   mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
+  await connectToIsolatedMongo(mongo);
 
   const app = express();
   app.use(express.json());
@@ -363,4 +373,33 @@ test("Sensitive employee document and photo routes enforce role and ownership", 
     token: admin.token,
   });
   assert.equal(adminDocumentWithoutFile.status, 400);
+});
+
+test("payroll and PDF reads are owner-only except for Admin and HR", async () => {
+  const { default: Payroll } = await import("../models/Payroll.js");
+  const employee = await createAccount("Employee");
+  const manager = await createAccount("Manager");
+  const records = await Payroll.insertMany([employee, manager].map(account => ({
+    employee: account.employee._id, month: "January", year: 2027, netSalary: 100,
+  })));
+  const reports = "/api/notifications/reports";
+  for (const [index, { token }] of [employee, manager].entries()) {
+    const own = records[index];
+    const other = records[1 - index];
+    for (const path of ["/api/payroll?employeeId=" + other.employee, reports + "/payrolls"]) {
+      const response = await request(path, { token });
+      assert.equal(response.status, 200);
+      assert.deepEqual((await response.json()).data.map(row => row._id), [String(own._id)]);
+    }
+    assert.equal((await request("/api/payroll/employees", { token })).status, 403);
+    assert.equal((await request("/api/payroll/" + own._id, { token })).status, 200);
+    assert.equal((await request("/api/payroll/" + other._id, { token })).status, 403);
+    assert.equal((await request(reports + "/payslip/" + other._id, { token })).status, 404);
+  }
+  for (const role of ["Admin", "HR"]) {
+    const { token } = await createAccount(role);
+    assert.equal((await request("/api/payroll/employees", { token })).status, 200);
+    const list = await request(reports + "/payrolls", { token });
+    assert.equal((await list.json()).count, 2);
+  }
 });

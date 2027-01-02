@@ -11,9 +11,11 @@ import compression from "compression";
 import path from "path";
 import { fileURLToPath } from "url";
 import { connectDB } from "./config/db.js";
+import { blockSharedDatabase } from "./config/deployment.js";
 import { corsOptions } from "./config/corsConfig.js";
 import { registerRoutes } from "./routes/registerRoutes.js";
 import { getJwtSecret } from "./utils/jwtSecret.js";
+import { runScheduledAttendanceCheckout } from "./services/attendanceLifecycleService.js";
 
 // ── Express app ─────────────────────────────────────────────────────────────
 getJwtSecret();
@@ -26,7 +28,6 @@ const __dirname = path.dirname(__filename);
 app.use(cors(corsOptions));
 app.use(compression());
 app.use(express.json());
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 
 // ── Health / root ───────────────────────────────────────────────────────────
 app.get(["/favicon.ico", "/favicon.png"], (_req, res) => res.status(204).end());
@@ -37,6 +38,10 @@ app.get("/api", (_req, res) =>
 
 // ── Database connection middleware for Serverless ───────────────────────────
 app.use(async (req, res, next) => {
+  // Even reads can trigger writes (OAuth, report notifications, break expiry).
+  if (blockSharedDatabase()) {
+    return res.status(503).json({ success: false, message: "Preview requires an isolated database." });
+  }
   if (req.method !== "OPTIONS" && req.path.startsWith("/api")) {
     try {
       await connectDB();
@@ -52,10 +57,15 @@ app.use(async (req, res, next) => {
 });
 
 // ── Register all API & OAuth routes ─────────────────────────────────────────
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
 registerRoutes(app);
 
 // ── Connect to MongoDB once on cold start ───────────────────────────────────
-connectDB().catch((err) => console.error("MongoDB connection error:", err));
+if (!blockSharedDatabase()) {
+  connectDB()
+    .then(() => runScheduledAttendanceCheckout())
+    .catch((err) => console.error("Attendance lifecycle recovery failed:", err));
+}
 
 // Export the Express app as the serverless handler.
 export default app;

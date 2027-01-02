@@ -1,4 +1,22 @@
-import React, { useState, useEffect, useCallback } from "react";
+import "../components/admin/Management.css";
+import "./TaskManagement.css";
+import { DeleteDialog } from "../components/admin/ManagementDialog";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  Check,
+  CircleHelp,
+  FileText,
+  LayoutDashboard,
+  ListChecks,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
 import API from "../services/api";
 import { fetchEmployees as fetchEmployeesList } from "../services/employeeService";
 import TaskBoard from "../components/TaskBoard";
@@ -9,84 +27,150 @@ import DailyReports from "../components/DailyReports";
 import { useBadges } from "../context/BadgeContext";
 
 const TASK_STATUSES = ["To Do", "In Progress", "Review", "Completed"];
+const TASK_PRIORITIES = ["Low", "Medium", "High"];
+const FILTER_DEFAULTS = {
+  department: "",
+  employee: "",
+  priority: "",
+  status: "",
+  deadline: "",
+};
 
 const initialFormData = {
   title: "",
   description: "",
   assignedTo: "",
+  startDate: "",
   dueDate: "",
   status: "To Do",
+  priority: "Medium",
+  additionalInstructions: "",
+};
+
+const localDateKey = (date = new Date()) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
+const dateKey = (value) => {
+  if (!value) return "";
+  if (typeof value === "string") return value.slice(0, 10);
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? "" : localDateKey(parsed);
+};
+
+const formatDate = (value) => {
+  const key = dateKey(value);
+  if (!key) return "Not set";
+  const [year, month, day] = key.split("-").map(Number);
+  return new Intl.DateTimeFormat("en-LK", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(year, month - 1, day));
+};
+
+const formatDateTime = (value) => {
+  if (!value) return "Not recorded";
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime())
+    ? "Not recorded"
+    : new Intl.DateTimeFormat("en-LK", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(parsed);
 };
 
 const validateTaskForm = (data, employees, { isEdit = false } = {}) => {
   const errors = {};
   const title = data.title.trim();
 
-  if (!title) {
-    errors.title = "Title is required";
-  } else if (title.length < 3) {
-    errors.title = "Title must be at least 3 characters";
-  } else if (title.length > 100) {
-    errors.title = "Title must not exceed 100 characters";
-  }
+  if (!title) errors.title = "Title is required";
+  else if (title.length < 3) errors.title = "Title must be at least 3 characters";
+  else if (title.length > 100) errors.title = "Title must not exceed 100 characters";
 
-  const description = data.description.trim();
-  if (description.length > 500) {
+  if (data.description.trim().length > 500) {
     errors.description = "Description must not exceed 500 characters";
   }
 
   if (!data.assignedTo) {
-    errors.assignedTo = "Please select an employee to assign";
-  } else if (!employees.some((emp) => emp._id === data.assignedTo)) {
-    errors.assignedTo = "Please select a valid employee";
+    errors.assignedTo = "Select an employee to assign";
+  } else if (!employees.some((employee) => employee._id === data.assignedTo)) {
+    errors.assignedTo = "Select an active employee";
   }
 
   if (!data.dueDate) {
-    errors.dueDate = "Due date is required";
-  } else {
-    const due = new Date(data.dueDate);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    due.setHours(0, 0, 0, 0);
-    if (!isEdit && due < today) {
-      errors.dueDate = "Due date cannot be in the past";
-    }
+    errors.dueDate = "Deadline is required";
+  } else if (Number.isNaN(new Date(`${data.dueDate}T00:00:00`).getTime())) {
+    errors.dueDate = "Enter a valid deadline";
+  } else if (!isEdit && data.dueDate < localDateKey()) {
+    errors.dueDate = "Deadline cannot be in the past";
   }
 
-  if (!TASK_STATUSES.includes(data.status)) {
-    errors.status = "Please select a valid status";
+  if (data.startDate && Number.isNaN(new Date(`${data.startDate}T00:00:00`).getTime())) {
+    errors.startDate = "Enter a valid start date";
+  }
+  if (data.status && !TASK_STATUSES.includes(data.status)) {
+    errors.status = "Select a valid task status";
+  }
+  if (data.priority && !TASK_PRIORITIES.includes(data.priority)) {
+    errors.priority = "Select a valid priority";
   }
 
   return errors;
 };
 
+const getAssignee = (task) =>
+  typeof task.assignedTo === "object" ? task.assignedTo : null;
+
 const Tasks = () => {
   const { user } = useAuth();
+  const { activeTasks } = useBadges();
   const [tasks, setTasks] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [employeeLoading, setEmployeeLoading] = useState(false);
+  const [employeeError, setEmployeeError] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [activeTab, setActiveTab] = useState("board");
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState(FILTER_DEFAULTS);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalMode, setModalMode] = useState("create");
   const [editingTaskId, setEditingTaskId] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
   const [formData, setFormData] = useState(initialFormData);
-  const [errors, setErrors] = useState({});
-  const [touched, setTouched] = useState({});
-  const [activeTab, setActiveTab] = useState("manage"); // 'my' | 'manage'
-  const { activeTasks } = useBadges();
+  const [formErrors, setFormErrors] = useState({});
+  const [assigneeQuery, setAssigneeQuery] = useState("");
+  const [selectedTask, setSelectedTask] = useState(null);
+  const [deleteId, setDeleteId] = useState(null);
+
+  const isHrAdmin = ["Admin", "HR"].includes(user?.role);
 
   const fetchTasks = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
       const { data } = await API.get("/tasks");
       setTasks(Array.isArray(data) ? data : []);
-    } catch (err) {
-      console.error("Failed to load tasks:", err);
+    } catch (requestError) {
+      setError(
+        requestError.response?.data?.message
+          || requestError.message
+          || "Could not load tasks. Try refreshing."
+      );
     } finally {
       setLoading(false);
     }
   }, []);
 
   const fetchEmployees = useCallback(async () => {
+    setEmployeeLoading(true);
+    setEmployeeError("");
     try {
       const result = await fetchEmployeesList({
         page: 1,
@@ -95,440 +179,828 @@ const Tasks = () => {
         sortDir: "asc",
       });
       const list = Array.isArray(result?.data) ? result.data : [];
-      const assignable = list.filter(
-        (emp) => emp.status !== "Terminated" && emp.status !== "Inactive"
+      setEmployees(
+        list.filter((employee) => !["Terminated", "Inactive"].includes(employee.status))
       );
-      setEmployees(assignable);
-    } catch (err) {
-      console.error("Failed to load employees:", err);
+    } catch (requestError) {
+      setEmployeeError(
+        requestError.response?.data?.message
+          || requestError.message
+          || "Could not load employees."
+      );
       setEmployees([]);
+    } finally {
+      setEmployeeLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchTasks();
-    fetchEmployees();
+    const timer = setTimeout(() => {
+      void fetchTasks();
+      void fetchEmployees();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchTasks, fetchEmployees]);
 
-  useEffect(() => {
-    if (isModalOpen) fetchEmployees();
-  }, [isModalOpen, fetchEmployees]);
+  const departmentOptions = useMemo(
+    () => [...new Set(employees.map((employee) => employee.department).filter(Boolean))].sort(),
+    [employees]
+  );
+
+  const today = localDateKey();
+  const inSevenDays = useMemo(() => {
+    const date = new Date(`${today}T00:00:00`);
+    date.setDate(date.getDate() + 7);
+    return localDateKey(date);
+  }, [today]);
+
+  const overdueCount = useMemo(
+    () => tasks.filter(
+      (task) => task.status !== "Completed" && dateKey(task.dueDate) && dateKey(task.dueDate) < today
+    ).length,
+    [tasks, today]
+  );
+
+  const taskStats = useMemo(() => ({
+    total: tasks.length,
+    todo: tasks.filter((task) => task.status === "To Do").length,
+    inProgress: tasks.filter((task) => task.status === "In Progress").length,
+    review: tasks.filter((task) => task.status === "Review").length,
+    completed: tasks.filter((task) => task.status === "Completed").length,
+    overdue: overdueCount,
+  }), [tasks, overdueCount]);
+
+  const visibleTasks = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return tasks.filter((task) => {
+      const employee = getAssignee(task);
+      const employeeId = employee?._id || task.assignedTo;
+      const searchable = [
+        task.title,
+        task.description,
+        task.additionalInstructions,
+        employee?.firstName,
+        employee?.lastName,
+        employee?.employeeId,
+      ].join(" ").toLowerCase();
+      const due = dateKey(task.dueDate);
+      const matchesDeadline = !filters.deadline
+        || (filters.deadline === "overdue" && task.status !== "Completed" && due && due < today)
+        || (filters.deadline === "today" && due === today)
+        || (filters.deadline === "next7" && due >= today && due <= inSevenDays);
+
+      return (
+        (!normalizedQuery || searchable.includes(normalizedQuery))
+        && (!filters.department || employee?.department === filters.department)
+        && (!filters.employee || employeeId?.toString() === filters.employee)
+        && (!filters.priority || task.priority === filters.priority)
+        && (!filters.status || task.status === filters.status)
+        && matchesDeadline
+      );
+    }).sort((left, right) => {
+      const leftDue = dateKey(left.dueDate) || "9999-12-31";
+      const rightDue = dateKey(right.dueDate) || "9999-12-31";
+      return leftDue.localeCompare(rightDue);
+    });
+  }, [tasks, query, filters, today, inSevenDays]);
+
+  const hasFilters = query.trim() || Object.values(filters).some(Boolean);
 
   const resetForm = () => {
     setFormData(initialFormData);
-    setErrors({});
-    setTouched({});
+    setFormErrors({});
+    setAssigneeQuery("");
+    setEmployeeError("");
   };
 
-  const openModal = () => {
+  const openCreateDialog = () => {
     resetForm();
     setModalMode("create");
     setEditingTaskId(null);
     setIsModalOpen(true);
+    if (!employees.length) fetchEmployees();
   };
 
-  const openEditModal = (task) => {
+  const openEditDialog = (task) => {
+    setSelectedTask(null);
+    const employee = getAssignee(task);
+    const employeeId = employee?._id || task.assignedTo || "";
     setFormData({
       title: task.title || "",
       description: task.description || "",
-      assignedTo: task.assignedTo?._id || task.assignedTo || "",
-      dueDate: task.dueDate
-        ? new Date(task.dueDate).toISOString().split("T")[0]
-        : "",
+      assignedTo: employeeId.toString(),
+      startDate: dateKey(task.startDate),
+      dueDate: dateKey(task.dueDate),
       status: task.status || "To Do",
+      priority: task.priority || "",
+      additionalInstructions: task.additionalInstructions || "",
     });
-    setErrors({});
-    setTouched({});
+    setFormErrors({});
+    setAssigneeQuery("");
     setModalMode("edit");
     setEditingTaskId(task._id);
     setIsModalOpen(true);
+    if (!employees.length) fetchEmployees();
   };
 
-  const closeModal = () => {
+  const closeAssignmentDialog = () => {
+    if (submitting) return;
     setIsModalOpen(false);
     setModalMode("create");
     setEditingTaskId(null);
     resetForm();
   };
 
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-    setFormData((prev) => {
-      const next = { ...prev, [name]: value };
-      if (touched[name]) {
-        setErrors((prevErrors) => {
-          const nextErrors = { ...prevErrors };
-          const fieldErrors = validateTaskForm(next, employees, {
-            isEdit: modalMode === "edit",
-          });
-          if (fieldErrors[name]) nextErrors[name] = fieldErrors[name];
-          else delete nextErrors[name];
-          return nextErrors;
-        });
-      }
+  const handleFormChange = (event) => {
+    const { name, value } = event.target;
+    setFormData((current) => ({ ...current, [name]: value }));
+    setFormErrors((current) => {
+      const next = { ...current };
+      delete next[name];
       return next;
     });
   };
 
-  const handleBlur = (e) => {
-    const { name } = e.target;
-    setTouched((prev) => ({ ...prev, [name]: true }));
-    const fieldErrors = validateTaskForm(formData, employees, {
-      isEdit: modalMode === "edit",
-    });
-    setErrors((prev) => {
-      const next = { ...prev };
-      if (fieldErrors[name]) next[name] = fieldErrors[name];
-      else delete next[name];
-      return next;
-    });
-  };
-
-  const handleSubmitTask = async (e) => {
-    e.preventDefault();
+  const handleSubmitTask = async (event) => {
+    event.preventDefault();
+    if (submitLock.current) return;
     const isEdit = modalMode === "edit";
     const validationErrors = validateTaskForm(formData, employees, { isEdit });
-    setErrors(validationErrors);
-    setTouched({
-      title: true,
-      description: true,
-      assignedTo: true,
-      dueDate: true,
-      status: true,
-    });
-
+    setFormErrors(validationErrors);
     if (Object.keys(validationErrors).length > 0) return;
 
+    submitLock.current = true;
     setSubmitting(true);
+    setError("");
+    setNotice("");
     try {
       const payload = {
         title: formData.title.trim(),
         description: formData.description.trim(),
         assignedTo: formData.assignedTo,
+        startDate: formData.startDate || null,
         dueDate: formData.dueDate,
         status: formData.status,
+        additionalInstructions: formData.additionalInstructions.trim(),
       };
+      if (formData.priority) payload.priority = formData.priority;
 
       if (isEdit) {
         const { data: updated } = await API.put(`/tasks/${editingTaskId}`, payload);
-        setTasks((prev) =>
-          prev.map((t) => (t._id === editingTaskId ? updated : t))
-        );
+        setTasks((current) => current.map((task) => task._id === editingTaskId ? updated : task));
+        setNotice("Task updated.");
       } else {
         const { data: created } = await API.post("/tasks", payload);
-        setTasks((prev) => [created, ...prev]);
+        setTasks((current) => [created, ...current]);
+        setNotice("Task assigned successfully.");
       }
-      closeModal();
-    } catch (err) {
-      if (err.errors) {
-        setErrors(err.errors);
+      setIsModalOpen(false);
+      setEditingTaskId(null);
+      resetForm();
+    } catch (requestError) {
+      const responseErrors = requestError.response?.data?.errors;
+      if (responseErrors && typeof responseErrors === "object") {
+        setFormErrors(responseErrors);
       } else {
-        alert(
-          err.message ||
-          (isEdit ? "Failed to update task" : "Failed to create task")
-        );
+        setFormErrors({
+          submit:
+            requestError.response?.data?.message
+            || requestError.message
+            || (isEdit ? "Could not update this task." : "Could not assign this task."),
+        });
       }
-      console.error(err);
     } finally {
+      submitLock.current = false;
       setSubmitting(false);
     }
   };
 
-  const fieldError = (name) =>
-    touched[name] && errors[name] ? (
-      <p className="text-red-500 text-sm mt-1">{errors[name]}</p>
-    ) : null;
-
-  const inputClass = (name) =>
-    `w-full border rounded-xl px-4 py-3 focus:outline-none focus:ring-2 ${touched[name] && errors[name]
-      ? "border-red-400 focus:ring-red-400"
-      : "border-gray-300 focus:ring-indigo-500"
-    }`;
-
-  const todayStr = new Date().toISOString().split("T")[0];
-
-  const handleAddComment = async (taskId, text) => {
-    const { data: updated } = await API.post(`/tasks/${taskId}/comments`, {
-      text,
-      author: user?.name || "HR/Manager",
-    });
-    setTasks((prev) => prev.map((t) => (t._id === taskId ? updated : t)));
+  const updateTaskInState = (updated) => {
+    setTasks((current) => current.map((task) => task._id === updated._id ? updated : task));
+    setSelectedTask((current) => current?._id === updated._id ? updated : current);
   };
 
-  const handleDelete = async (taskId) => {
-    if (!confirm("Delete this task?")) return;
+  const handleStatusUpdate = async (taskId, status) => {
+    const { data: updated } = await API.patch(`/tasks/${taskId}/status`, { status });
+    updateTaskInState(updated);
+    return updated;
+  };
+
+  const handleAddComment = async (taskId, text) => {
+    const { data: updated } = await API.post(`/tasks/${taskId}/comments`, { text });
+    updateTaskInState(updated);
+    return updated;
+  };
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    await API.delete(`/tasks/${deleteId}`);
+    setTasks((current) => current.filter((task) => task._id !== deleteId));
+    setSelectedTask(null);
+    setDeleteId(null);
+    setNotice("Task deleted.");
+  };
+
+  const refresh = async () => {
+    setNotice("");
+    await Promise.all([fetchTasks(), fetchEmployees()]);
+  };
+
+  const clearFilters = () => {
+    setQuery("");
+    setFilters(FILTER_DEFAULTS);
+  };
+
+  const setFilter = (name, value) => {
+    setFilters((current) => ({ ...current, [name]: value }));
+  };
+
+  const tabs = [
+    { id: "board", label: "Task Board", icon: LayoutDashboard, visible: true },
+    { id: "my", label: "My Tasks", icon: ListChecks, visible: true },
+    { id: "reports", label: "Daily Reports", icon: FileText, visible: isHrAdmin },
+    { id: "issues", label: "Issues", icon: CircleHelp, visible: isHrAdmin },
+  ].filter((tab) => tab.visible);
+
+  const filteredEmployees = employees.filter((employee) => {
+    const search = assigneeQuery.trim().toLowerCase();
+    if (!search) return true;
+    return [
+      employee.firstName,
+      employee.lastName,
+      employee.employeeId,
+      employee.department,
+    ].join(" ").toLowerCase().includes(search);
+  });
+  const selectedEmployee = employees.find((employee) => employee._id === formData.assignedTo);
+  const activeEmployeeMatches = selectedEmployee
+    && !filteredEmployees.some((employee) => employee._id === selectedEmployee._id)
+    ? [selectedEmployee, ...filteredEmployees]
+    : filteredEmployees;
+
+  return (
+    <div className="am task-workspace">
+      <header className="tw-header">
+        <div>
+          <h1>Task Management</h1>
+          <p>Assign work, review progress, and keep team updates in one place.</p>
+        </div>
+      </header>
+
+      <nav className="tw-tabs" role="tablist" aria-label="Task management views">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === id}
+            aria-controls={`task-view-${id}`}
+            className="tw-tab"
+            onClick={() => setActiveTab(id)}
+          >
+            <Icon size={16} />
+            {label}
+            {id === "my" && activeTasks > 0 && (
+              <span className="tw-column-count" aria-label={`${activeTasks} active tasks`}>
+                {activeTasks > 99 ? "99+" : activeTasks}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
+
+      {activeTab === "board" && (
+        <section id="task-view-board" role="tabpanel" aria-label="Task board">
+          <div className="tw-overview" aria-label="Task overview">
+            {[
+              ["Total tasks", taskStats.total],
+              ["To Do", taskStats.todo],
+              ["In Progress", taskStats.inProgress],
+              ["In Review", taskStats.review],
+              ["Completed", taskStats.completed],
+              ["Overdue", taskStats.overdue],
+            ].map(([label, value]) => (
+              <div className="tw-stat" key={label}>
+                <span className="tw-stat-label">{label}</span>
+                <strong className="tw-stat-value">{value}</strong>
+              </div>
+            ))}
+          </div>
+
+          <div className="tw-toolbar" aria-label="Task filters">
+            <label className="tw-search">
+              <Search size={15} />
+              <input
+                type="search"
+                aria-label="Search tasks and assignees"
+                placeholder="Search tasks or assignees"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+              />
+            </label>
+            <select aria-label="Filter by department" value={filters.department}
+              onChange={(event) => setFilter("department", event.target.value)}>
+              <option value="">All departments</option>
+              {departmentOptions.map((department) => (
+                <option key={department} value={department}>{department}</option>
+              ))}
+            </select>
+            <select aria-label="Filter by employee" value={filters.employee}
+              onChange={(event) => setFilter("employee", event.target.value)}>
+              <option value="">All employees</option>
+              {employees.map((employee) => (
+                <option key={employee._id} value={employee._id}>
+                  {employee.firstName} {employee.lastName}
+                </option>
+              ))}
+            </select>
+            <select aria-label="Filter by priority" value={filters.priority}
+              onChange={(event) => setFilter("priority", event.target.value)}>
+              <option value="">All priorities</option>
+              {TASK_PRIORITIES.map((priority) => (
+                <option key={priority} value={priority}>{priority}</option>
+              ))}
+            </select>
+            <select aria-label="Filter by status" value={filters.status}
+              onChange={(event) => setFilter("status", event.target.value)}>
+              <option value="">All statuses</option>
+              {TASK_STATUSES.map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </select>
+            <select aria-label="Filter by deadline" value={filters.deadline}
+              onChange={(event) => setFilter("deadline", event.target.value)}>
+              <option value="">Any deadline</option>
+              <option value="overdue">Overdue</option>
+              <option value="today">Due today</option>
+              <option value="next7">Next 7 days</option>
+            </select>
+            <div className="tw-toolbar-actions">
+              {hasFilters && (
+                <button type="button" className="tw-button" onClick={clearFilters}>
+                  <X size={14} /> Clear filters
+                </button>
+              )}
+              <button type="button" className="tw-button" onClick={refresh} disabled={loading}>
+                <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+                Refresh
+              </button>
+              <button type="button" className="tw-button tw-button-primary" onClick={openCreateDialog}>
+                <Plus size={15} /> Assign task
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="tw-alert" role="alert">
+              <AlertCircle size={16} /> {error}
+              <button type="button" className="tw-button" onClick={fetchTasks}>Retry</button>
+            </div>
+          )}
+          {notice && <div className="tw-notice" role="status">{notice}</div>}
+
+          {loading ? (
+            <div className="tw-empty" aria-live="polite">
+              <RefreshCw size={22} className="animate-spin" />
+              <strong>Loading tasks</strong>
+              <span>Fetching the latest assignments.</span>
+            </div>
+          ) : tasks.length === 0 && !error ? (
+            <div className="tw-empty">
+              <ListChecks size={24} />
+              <strong>No tasks yet</strong>
+              <span>Assign the first task to start the team board.</span>
+              <button type="button" className="tw-button tw-button-primary" onClick={openCreateDialog}>
+                <Plus size={14} /> Assign task
+              </button>
+            </div>
+          ) : visibleTasks.length === 0 ? (
+            <div className="tw-empty">
+              <Search size={22} />
+              <strong>No matching tasks</strong>
+              <span>Adjust or clear the current filters.</span>
+              <button type="button" className="tw-button" onClick={clearFilters}>Clear filters</button>
+            </div>
+          ) : (
+            <TaskBoard
+              tasks={visibleTasks}
+              onView={setSelectedTask}
+              onEdit={openEditDialog}
+              onDelete={(taskId) => setDeleteId(taskId)}
+            />
+          )}
+        </section>
+      )}
+
+      {activeTab === "my" && (
+        <section id="task-view-my" role="tabpanel" aria-label="My tasks">
+          <EmployeeTasks />
+        </section>
+      )}
+      {activeTab === "reports" && isHrAdmin && (
+        <section id="task-view-reports" role="tabpanel" aria-label="Daily reports">
+          <DailyReports />
+        </section>
+      )}
+      {activeTab === "issues" && isHrAdmin && (
+        <section id="task-view-issues" role="tabpanel" aria-label="Issues management">
+          <Issues />
+        </section>
+      )}
+
+      {isModalOpen && (
+        <TaskAssignmentDialog
+          mode={modalMode}
+          open
+          submitting={submitting}
+          data={formData}
+          errors={formErrors}
+          employees={activeEmployeeMatches}
+          employeeCount={employees.length}
+          employeeLoading={employeeLoading}
+          employeeError={employeeError}
+          assigneeQuery={assigneeQuery}
+          setAssigneeQuery={setAssigneeQuery}
+          onChange={handleFormChange}
+          onSubmit={handleSubmitTask}
+          onClose={closeAssignmentDialog}
+        />
+      )}
+
+      {selectedTask && (
+        <TaskDetailsDialog
+          key={`${selectedTask._id}-${selectedTask.status}`}
+          task={selectedTask}
+          onClose={() => setSelectedTask(null)}
+          onStatusUpdate={handleStatusUpdate}
+          onAddComment={handleAddComment}
+          onEdit={openEditDialog}
+          onDelete={(taskId) => {
+            setSelectedTask(null);
+            setDeleteId(taskId);
+          }}
+        />
+      )}
+
+      {deleteId && (
+        <DeleteDialog
+          title="Delete task?"
+          onClose={() => setDeleteId(null)}
+          onConfirm={handleDelete}
+        >
+          Delete “{tasks.find((task) => task._id === deleteId)?.title || "this task"}”?
+        </DeleteDialog>
+      )}
+    </div>
+  );
+};
+
+const TaskAssignmentDialog = ({
+  mode,
+  open,
+  submitting,
+  data,
+  errors,
+  employees,
+  employeeCount,
+  employeeLoading,
+  employeeError,
+  assigneeQuery,
+  setAssigneeQuery,
+  onChange,
+  onSubmit,
+  onClose,
+}) => {
+  const dialogRef = useRef(null);
+  const isEdit = mode === "edit";
+  const selectedEmployee = employees.find((employee) => employee._id === data.assignedTo);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    if (open && !dialog.open) dialog.showModal();
+    if (!open && dialog.open) dialog.close();
+    return () => {
+      if (dialog.open) dialog.close();
+    };
+  }, [open]);
+
+  const fieldError = (name) => errors[name]
+    ? <span className="tw-field-error">{errors[name]}</span>
+    : null;
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="tw-dialog"
+      aria-labelledby="task-assignment-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="tw-dialog-header">
+        <div>
+          <h2 id="task-assignment-title">{isEdit ? "Edit task" : "Assign task"}</h2>
+          <p>Set the assignment details. Employees update their own progress.</p>
+        </div>
+        <button type="button" className="tw-dialog-close" aria-label="Close dialog" onClick={onClose}>
+          <X size={17} />
+        </button>
+      </div>
+      <form onSubmit={onSubmit} noValidate>
+        <div className="tw-dialog-body">
+          {errors.submit && <div className="tw-alert" role="alert">{errors.submit}</div>}
+          {employeeError && <div className="tw-alert" role="alert">{employeeError}</div>}
+
+          <label className="tw-field tw-field-full">
+            Task title <span aria-hidden="true">*</span>
+            <input name="title" value={data.title} onChange={onChange} maxLength={100}
+              aria-invalid={Boolean(errors.title)} aria-describedby={errors.title ? "task-title-error" : undefined}
+              placeholder="e.g. Prepare the monthly release plan" />
+            {fieldError("title")}
+          </label>
+
+          <label className="tw-field tw-field-full">
+            Description
+            <textarea name="description" value={data.description} onChange={onChange} rows={3}
+              maxLength={500} aria-invalid={Boolean(errors.description)}
+              placeholder="Add context for the assignee (up to 500 characters)." />
+            <small>{data.description.length}/500 characters</small>
+            {fieldError("description")}
+          </label>
+
+          <label className="tw-field">
+            Search employees
+            <input type="search" value={assigneeQuery}
+              onChange={(event) => setAssigneeQuery(event.target.value)}
+              placeholder="Name, ID, department" />
+          </label>
+
+          <label className="tw-field">
+            Assign to <span aria-hidden="true">*</span>
+            <select name="assignedTo" value={data.assignedTo} onChange={onChange}
+              disabled={employeeLoading || employeeCount === 0}
+              aria-invalid={Boolean(errors.assignedTo)}>
+              <option value="">
+                {employeeLoading ? "Loading employees…" : employeeCount ? "Select employee" : "No active employees"}
+              </option>
+              {selectedEmployee && !employees.some((employee) => employee._id === selectedEmployee._id) && (
+                <option value={selectedEmployee._id}>
+                  {selectedEmployee.firstName} {selectedEmployee.lastName}
+                </option>
+              )}
+              {employees.map((employee) => (
+                <option key={employee._id} value={employee._id}>
+                  {employee.firstName} {employee.lastName}
+                  {employee.employeeId ? ` · ${employee.employeeId}` : ""}
+                  {employee.department ? ` · ${employee.department}` : ""}
+                </option>
+              ))}
+            </select>
+            {fieldError("assignedTo")}
+          </label>
+
+          <label className="tw-field">
+            Start date
+            <input type="date" name="startDate" value={data.startDate} onChange={onChange}
+              aria-invalid={Boolean(errors.startDate)} />
+            {fieldError("startDate")}
+          </label>
+
+          <label className="tw-field">
+            Deadline <span aria-hidden="true">*</span>
+            <input type="date" name="dueDate" value={data.dueDate} onChange={onChange}
+              min={isEdit ? undefined : localDateKey()} aria-invalid={Boolean(errors.dueDate)} />
+            {fieldError("dueDate")}
+          </label>
+
+          <label className="tw-field">
+            Priority
+            <select name="priority" value={data.priority} onChange={onChange}
+              aria-invalid={Boolean(errors.priority)}>
+              <option value="">Not set</option>
+              {TASK_PRIORITIES.map((priority) => (
+                <option key={priority} value={priority}>{priority}</option>
+              ))}
+            </select>
+            {fieldError("priority")}
+          </label>
+
+          <label className="tw-field">
+            {isEdit ? "Current status" : "Initial status"}
+            <select name="status" value={data.status} onChange={onChange}
+              aria-invalid={Boolean(errors.status)}>
+              {TASK_STATUSES.map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </select>
+            {fieldError("status")}
+          </label>
+
+          <label className="tw-field tw-field-full">
+            Additional instructions
+            <textarea name="additionalInstructions" value={data.additionalInstructions}
+              onChange={onChange} rows={3}
+              placeholder="Optional handover notes or task-specific instructions." />
+          </label>
+        </div>
+        <footer className="tw-dialog-footer">
+          <button type="button" className="tw-button" disabled={submitting} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="tw-button tw-button-primary"
+            disabled={submitting || employeeLoading || employeeCount === 0}>
+            {submitting ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
+            {submitting ? "Saving…" : isEdit ? "Save changes" : "Create task"}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  );
+};
+
+const TaskDetailsDialog = ({ task, onClose, onStatusUpdate, onAddComment, onEdit, onDelete }) => {
+  const dialogRef = useRef(null);
+  const [statusDraft, setStatusDraft] = useState(task.status);
+  const [statusSaving, setStatusSaving] = useState(false);
+  const [commentText, setCommentText] = useState("");
+  const [commentSaving, setCommentSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const employee = getAssignee(task);
+  const name = employee
+    ? `${employee.firstName || ""} ${employee.lastName || ""}`.trim() || employee.employeeId
+    : "Employee";
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => {
+      if (dialog?.open) dialog.close();
+    };
+  }, []);
+
+  const saveStatus = async () => {
+    if (statusDraft === task.status || statusSaving) return;
+    setStatusSaving(true);
+    setError("");
+    setNotice("");
     try {
-      await API.delete(`/tasks/${taskId}`);
-      setTasks((prev) => prev.filter((t) => t._id !== taskId));
-    } catch (err) {
-      console.error(err);
-      alert("Failed to delete task");
+      await onStatusUpdate(task._id, statusDraft);
+      setNotice("Task status updated.");
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || requestError.message || "Could not update status.");
+    } finally {
+      setStatusSaving(false);
     }
   };
 
-  const stats = {
-    total: tasks.length,
-    todo: tasks.filter((t) => t.status === "To Do").length,
-    inProgress: tasks.filter((t) => t.status === "In Progress").length,
-    review: tasks.filter((t) => t.status === "Review").length,
-    completed: tasks.filter((t) => t.status === "Completed").length,
+  const addComment = async (event) => {
+    event.preventDefault();
+    const text = commentText.trim();
+    if (!text || commentSaving) return;
+    setCommentSaving(true);
+    setError("");
+    try {
+      await onAddComment(task._id, text);
+      setCommentText("");
+      setNotice("Comment added.");
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || requestError.message || "Could not add comment.");
+    } finally {
+      setCommentSaving(false);
+    }
   };
 
   return (
-    <div className="p-8 max-w-[1600px] mx-auto">
-      <div className="flex gap-2 mb-6 bg-white rounded-2xl shadow p-2 w-fit">
-        <button
-          onClick={() => setActiveTab("my")}
-          className={`flex items-center gap-2 px-6 py-2.5 rounded-xl text-sm font-semibold transition ${activeTab === "my" ? "bg-indigo-600 text-white" : "text-gray-600 hover:bg-gray-50"
-            }`}
-        >
-          My Tasks
-          {activeTasks > 0 && (
-            <span className="inline-flex items-center justify-center min-w-[20px] h-[20px] px-1.5 rounded-full bg-red-500 text-white text-[11px] font-bold leading-none">
-              {activeTasks > 99 ? "99+" : activeTasks}
-            </span>
-          )}
+    <dialog
+      ref={dialogRef}
+      className="tw-dialog"
+      aria-labelledby="task-details-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="tw-dialog-header">
+        <div>
+          <h2 id="task-details-title">{task.title}</h2>
+          <p>Task details and review</p>
+        </div>
+        <button type="button" className="tw-dialog-close" aria-label="Close task details" onClick={onClose}>
+          <X size={17} />
         </button>
-        <button
-          onClick={() => setActiveTab("manage")}
-          className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition ${activeTab === "manage" ? "bg-indigo-600 text-white" : "text-gray-600 hover:bg-gray-50"
-            }`}
-        >
-          Task Management
-        </button>
-        <button
-          onClick={() => setActiveTab("issues")}
-          className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition ${activeTab === "issues" ? "bg-indigo-600 text-white" : "text-gray-600 hover:bg-gray-50"
-            }`}
-        >
-          Issues
-        </button>
-        {(user?.role === "Admin" || user?.role === "HR") && (
-          <button
-            onClick={() => setActiveTab("reports")}
-            className={`px-6 py-2.5 rounded-xl text-sm font-semibold transition ${activeTab === "reports" ? "bg-indigo-600 text-white" : "text-gray-600 hover:bg-gray-50"
-              }`}
-          >
-            Daily Reports
-          </button>
-        )}
       </div>
+      <div className="tw-dialog-body">
+        {error && <div className="tw-alert" role="alert">{error}</div>}
+        {notice && <div className="tw-notice" role="status">{notice}</div>}
 
-      {activeTab === "my" && <EmployeeTasks />}
+        <div className="tw-detail-grid">
+          <div className="tw-detail-field">
+            <span>Assigned employee</span>
+            <strong>{name}{employee?.employeeId ? ` · ${employee.employeeId}` : ""}</strong>
+            {employee?.department && <p>{employee.department}</p>}
+          </div>
+          <div className="tw-detail-field">
+            <span>Current status</span>
+            <strong>{task.status}</strong>
+          </div>
+          <div className="tw-detail-field">
+            <span>Progress</span>
+            <strong>{task.progress ?? 0}%</strong>
+          </div>
+          <div className="tw-detail-field">
+            <span>Priority</span>
+            <strong>{task.priority || "Not set"}</strong>
+          </div>
+          <div className="tw-detail-field">
+            <span>Start date</span>
+            <strong>{formatDate(task.startDate)}</strong>
+          </div>
+          <div className="tw-detail-field">
+            <span>Deadline</span>
+            <strong>{formatDate(task.dueDate)}</strong>
+          </div>
+          <div className="tw-detail-field">
+            <span>Assigned</span>
+            <strong>{formatDateTime(task.createdAt)}</strong>
+          </div>
+          <div className="tw-detail-field">
+            <span>Last updated</span>
+            <strong>{formatDateTime(task.updatedAt)}</strong>
+          </div>
+        </div>
 
-      {activeTab === "manage" && (
-        <>
-          <div className="flex flex-wrap justify-between items-center gap-4 mb-8">
-            <div>
-              <h1 className="text-3xl font-bold text-gray-800">Task Management</h1>
-              <p className="text-gray-500 mt-1 max-w-2xl">
-                Create and assign tasks to employees and add comments. Employees update progress and status from the My Tasks page.
-              </p>
-            </div>
-            <button
-              onClick={openModal}
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-3 rounded-xl font-semibold transition"
-            >
-              + Assign Task
+        <section className="tw-detail-section">
+          <h3>Description</h3>
+          <div className="tw-detail-field">
+            <p>{task.description || "No description provided."}</p>
+          </div>
+        </section>
+
+        <section className="tw-detail-section">
+          <h3>Additional instructions</h3>
+          <div className="tw-detail-field">
+            <p>{task.additionalInstructions || "No additional instructions."}</p>
+          </div>
+        </section>
+
+        <section className="tw-detail-section">
+          <h3>Review status</h3>
+          <div className="tw-comment-form">
+            <select aria-label="Task status" value={statusDraft}
+              onChange={(event) => setStatusDraft(event.target.value)}>
+              {TASK_STATUSES.map((status) => (
+                <option key={status} value={status}>{status}</option>
+              ))}
+            </select>
+            <button type="button" className="tw-button tw-button-primary"
+              onClick={saveStatus} disabled={statusSaving || statusDraft === task.status}>
+              {statusSaving ? "Saving…" : "Save status"}
             </button>
           </div>
-          <div className="mb-4 flex flex-wrap gap-2 text-xs text-gray-500">
-            <span className="font-medium text-gray-700">Workflow:</span>
-            {TASK_STATUSES.map((s, i) => (
-              <span key={s} className="flex items-center gap-2">
-                {i > 0 && <span>→</span>}
-                <span className="px-2 py-0.5 bg-gray-100 rounded-md">{s}</span>
-              </span>
-            ))}
+        </section>
+
+        <section className="tw-detail-section">
+          <h3>Comments ({task.comments?.length || 0})</h3>
+          <div className="tw-comment-list">
+            {task.comments?.length ? task.comments.map((comment) => (
+              <article className="tw-comment" key={comment._id}>
+                <p>{comment.text}</p>
+                <small>{comment.author || "User"} · {formatDateTime(comment.createdAt)}</small>
+              </article>
+            )) : (
+              <div className="tw-detail-field"><p>No comments have been added.</p></div>
+            )}
           </div>
+          <form className="tw-comment-form" onSubmit={addComment}>
+            <input value={commentText} onChange={(event) => setCommentText(event.target.value)}
+              aria-label="Add task comment" placeholder="Write a comment…" />
+            <button type="submit" className="tw-button tw-button-primary"
+              disabled={commentSaving || !commentText.trim()}>
+              <Send size={14} /> {commentSaving ? "Adding…" : "Add comment"}
+            </button>
+          </form>
+        </section>
 
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8">
-            {[
-              { label: "Total Tasks", value: stats.total, color: "bg-indigo-50 text-indigo-700" },
-              { label: "To Do", value: stats.todo, color: "bg-slate-50 text-slate-700" },
-              { label: "In Progress", value: stats.inProgress, color: "bg-blue-50 text-blue-700" },
-              { label: "Review", value: stats.review, color: "bg-amber-50 text-amber-700" },
-              { label: "Completed", value: stats.completed, color: "bg-green-50 text-green-700" },
-            ].map((s) => (
-              <div key={s.label} className={`rounded-xl p-4 ${s.color}`}>
-                <p className="text-sm font-medium opacity-80">{s.label}</p>
-                <p className="text-2xl font-bold">{s.value}</p>
-              </div>
-            ))}
+        <section className="tw-detail-section">
+          <h3>Activity history</h3>
+          <div className="tw-detail-field">
+            <p>Detailed status history is not available for this task.</p>
           </div>
-
-          {loading ? (
-            <p className="text-center text-gray-500 py-12">Loading tasks...</p>
-          ) : (
-            <TaskBoard
-              tasks={tasks}
-              onEdit={openEditModal}
-              onAddComment={handleAddComment}
-              onDelete={handleDelete}
-            />
-          )}
-
-          {isModalOpen && (
-            <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-auto">
-                <div className="p-8">
-                  <div className="flex justify-between items-center mb-6">
-                    <h2 className="text-2xl font-semibold">
-                      {modalMode === "edit" ? "Edit Task" : "Assign New Task"}
-                    </h2>
-                    <button
-                      onClick={closeModal}
-                      className="text-gray-500 hover:text-gray-700 text-3xl leading-none"
-                    >
-                      ×
-                    </button>
-                  </div>
-
-                  {Object.keys(errors).length > 0 && (
-                    <div className="mb-4 p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm">
-                      Please fix the errors below before submitting.
-                    </div>
-                  )}
-
-                  <form onSubmit={handleSubmitTask} className="space-y-4" noValidate>
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Title <span className="text-red-500">*</span>
-                      </label>
-                      <input
-                        name="title"
-                        value={formData.title}
-                        onChange={handleChange}
-                        onBlur={handleBlur}
-                        maxLength={100}
-                        className={inputClass("title")}
-                        placeholder="Task title (min 3 characters)"
-                      />
-                      {fieldError("title")}
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Description
-                      </label>
-                      <textarea
-                        name="description"
-                        value={formData.description}
-                        onChange={handleChange}
-                        onBlur={handleBlur}
-                        rows={3}
-                        maxLength={500}
-                        className={`${inputClass("description")} resize-y`}
-                        placeholder="Task details (max 500 characters)"
-                      />
-                      <p className="text-xs text-gray-400 mt-1 text-right">
-                        {formData.description.length}/500
-                      </p>
-                      {fieldError("description")}
-                    </div>
-
-                    <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">
-                        Assign To <span className="text-red-500">*</span>
-                      </label>
-                      <select
-                        name="assignedTo"
-                        value={formData.assignedTo}
-                        onChange={handleChange}
-                        onBlur={handleBlur}
-                        disabled={employees.length === 0}
-                        className={inputClass("assignedTo")}
-                      >
-                        <option value="">
-                          {employees.length === 0
-                            ? "No employees available"
-                            : "Select employee"}
-                        </option>
-                        {employees.map((emp) => (
-                          <option key={emp._id} value={emp._id}>
-                            {emp.firstName} {emp.lastName}
-                            {emp.employeeId ? ` (${emp.employeeId})` : ""}
-                            {emp.department ? ` — ${emp.department}` : ""}
-                          </option>
-                        ))}
-                      </select>
-                      {employees.length === 0 && (
-                        <p className="text-amber-600 text-sm mt-1">
-                          Add employees from the Employees page first.
-                        </p>
-                      )}
-                      {fieldError("assignedTo")}
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Due Date <span className="text-red-500">*</span>
-                        </label>
-                        <input
-                          type="date"
-                          name="dueDate"
-                          value={formData.dueDate}
-                          onChange={handleChange}
-                          onBlur={handleBlur}
-                          min={modalMode === "edit" ? undefined : todayStr}
-                          className={inputClass("dueDate")}
-                        />
-                        {fieldError("dueDate")}
-                      </div>
-                      <div>
-                        <label className="block text-sm font-medium text-gray-700 mb-1">
-                          Initial Status <span className="text-red-500">*</span>
-                        </label>
-                        <select
-                          name="status"
-                          value={formData.status}
-                          onChange={handleChange}
-                          onBlur={handleBlur}
-                          className={inputClass("status")}
-                        >
-                          {TASK_STATUSES.map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                        {fieldError("status")}
-                      </div>
-                    </div>
-
-                    <div className="flex gap-3 pt-4">
-                      <button
-                        type="button"
-                        onClick={closeModal}
-                        className="flex-1 py-3 border border-gray-300 rounded-xl font-medium hover:bg-gray-50"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={submitting}
-                        className="flex-1 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-semibold py-3 rounded-xl"
-                      >
-                        {submitting
-                          ? modalMode === "edit"
-                            ? "Saving..."
-                            : "Creating..."
-                          : modalMode === "edit"
-                            ? "Save Changes"
-                            : "Create Task"}
-                      </button>
-                    </div>
-                  </form>
-                </div>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-      {activeTab === "issues" && <Issues />}
-      {activeTab === "reports" && (user?.role === "Admin" || user?.role === "HR") && <DailyReports />}
-    </div>
+        </section>
+      </div>
+      <footer className="tw-dialog-footer">
+        <button type="button" className="tw-button tw-button-danger" onClick={() => onDelete(task._id)}>
+          <Trash2 size={14} /> Delete
+        </button>
+        <button type="button" className="tw-button" onClick={() => onEdit(task)}>
+          <Pencil size={14} /> Edit task
+        </button>
+        <button type="button" className="tw-button tw-button-primary" onClick={onClose}>Done</button>
+      </footer>
+    </dialog>
   );
 };
 

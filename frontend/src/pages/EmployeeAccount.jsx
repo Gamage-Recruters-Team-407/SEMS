@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from "react";
+import "../components/admin/Management.css";
+import { useState, useEffect, useCallback } from "react";
 import { Link, useParams } from "react-router-dom";
 import API from "../services/api";
 import { useAuth } from "../context/AuthContext";
@@ -84,7 +85,7 @@ const EmployeeAccount = () => {
   const completedTasks = tasks.filter((t) => t.status === "Completed");
 
   return (
-    <div className="p-8 max-w-5xl mx-auto">
+    <div className="am max-w-5xl mx-auto">
       <Link
         to="/employees"
         className="inline-flex items-center gap-2 text-indigo-600 hover:text-indigo-700 font-medium mb-6"
@@ -226,7 +227,7 @@ const TaskItem = ({ task, onProgressChange }) => {
           }`}
         >
           <Calendar size={14} />
-          Due: {new Date(task.dueDate).toLocaleDateString()}
+          Due: {new Date(task.dueDate).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" })}
           {isOverdue && " (Overdue)"}
         </p>
       )}

@@ -10,7 +10,6 @@
   overflow-x: hidden;
   color: var(--home-navy);
   background: var(--home-white);
-  font-family: Inter, "Plus Jakarta Sans", "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -72,7 +71,7 @@
 .home-sign-in {
   color: var(--home-navy);
   font-size: 0.92rem;
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: none;
   transition:
     color 180ms ease,
@@ -183,8 +182,8 @@
   margin: 0;
   color: var(--home-white);
   font-size: clamp(2.75rem, 4.25vw, 4.25rem);
-  font-weight: 750;
-  letter-spacing: -0.045em;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   line-height: 1.08;
   animation: home-rise-in 560ms 50ms ease both;
 }
@@ -228,7 +227,7 @@
   background: var(--home-blue);
   box-shadow: 0 12px 24px rgba(7, 28, 61, 0.24);
   font-size: 0.95rem;
-  font-weight: 750;
+  font-weight: 600;
 }
 
 .home-primary-button svg {
@@ -252,7 +251,7 @@
   gap: 8px;
   color: var(--home-white);
   font-size: 0.9rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .home-secondary-button:hover {
@@ -308,25 +307,27 @@
 }
 
 .preview-brand-mark {
-  display: block;
+  display: inline-flex;
   width: 32px;
   height: 30px;
   flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
 }
 
 .preview-brand-mark img {
   display: block;
-  width: 120px;
-  max-width: none;
-  height: auto;
-  margin-top: -2px;
+  width: 24px;
+  height: 26px;
+  object-fit: contain;
+  object-position: center;
 }
 
 .preview-workspace {
   color: var(--home-navy);
   font-size: 0.76rem;
-  font-weight: 750;
+  font-weight: 600;
 }
 
 .preview-sample-label {
@@ -337,7 +338,7 @@
   color: var(--home-slate);
   background: var(--home-ice);
   font-size: 0.62rem;
-  font-weight: 750;
+  font-weight: 600;
 }
 
 .preview-content {
@@ -356,8 +357,8 @@
   margin: 0 0 4px;
   color: var(--home-slate);
   font-size: 0.58rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  font-weight: 600;
+  letter-spacing: 0.05em;
 }
 
 .preview-heading-row h2 {
@@ -374,7 +375,7 @@
   color: var(--home-slate);
   background: var(--home-white);
   font-size: 0.62rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .preview-metrics {
@@ -424,7 +425,7 @@
 .preview-metric-value {
   color: var(--home-navy);
   font-size: 1.04rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.1;
 }
 
@@ -465,7 +466,7 @@
   margin: 0;
   color: var(--home-navy);
   font-size: 0.68rem;
-  font-weight: 800;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -473,7 +474,7 @@
 .preview-panel-heading > span {
   color: var(--home-slate);
   font-size: 0.54rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .preview-chart {
@@ -538,7 +539,7 @@
   place-items: center;
   border-radius: 7px;
   font-size: 0.58rem;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .team-avatar-blue {
@@ -560,7 +561,7 @@
   overflow: hidden;
   color: var(--home-navy);
   font-size: 0.58rem;
-  font-weight: 750;
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -593,8 +594,8 @@
   margin: 0 0 8px;
   color: var(--home-blue);
   font-size: 0.68rem;
-  font-weight: 850;
-  letter-spacing: 0.13em;
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
 
 .home-section-heading h2 {
@@ -602,8 +603,8 @@
   margin: 0;
   color: var(--home-navy);
   font-size: clamp(1.9rem, 3vw, 2.5rem);
-  font-weight: 780;
-  letter-spacing: -0.04em;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   line-height: 1.18;
 }
 
@@ -663,7 +664,7 @@
   margin: 16px 0 7px;
   color: var(--home-navy);
   font-size: 1rem;
-  font-weight: 780;
+  font-weight: 600;
   letter-spacing: -0.015em;
 }
 
@@ -751,7 +752,6 @@
 
   .home-hero-copy h1 {
     font-size: clamp(2.55rem, 5vw, 3.45rem);
-    letter-spacing: -0.04em;
   }
 
   .preview-content {
