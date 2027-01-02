@@ -49,7 +49,8 @@ const EmployeeAccount = () => {
   }, [id, canAccessTasks]);
 
   useEffect(() => {
-    fetchAccount();
+    const timer = setTimeout(fetchAccount, 0);
+    return () => clearTimeout(timer);
   }, [fetchAccount]);
 
   const handleProgressChange = async (taskId, progress) => {
@@ -161,7 +162,7 @@ const EmployeeAccount = () => {
                   <div className="space-y-4">
                     {activeTasks.map((task) => (
                       <TaskItem
-                        key={task._id}
+                        key={`${task._id}:${task.progress ?? 0}`}
                         task={task}
                         onProgressChange={handleProgressChange}
                       />
@@ -177,7 +178,7 @@ const EmployeeAccount = () => {
                   <div className="space-y-4">
                     {completedTasks.map((task) => (
                       <TaskItem
-                        key={task._id}
+                        key={`${task._id}:${task.progress ?? 0}`}
                         task={task}
                         onProgressChange={handleProgressChange}
                       />
@@ -195,10 +196,6 @@ const EmployeeAccount = () => {
 
 const TaskItem = ({ task, onProgressChange }) => {
   const [localProgress, setLocalProgress] = useState(task.progress ?? 0);
-
-  useEffect(() => {
-    setLocalProgress(task.progress ?? 0);
-  }, [task.progress]);
 
   const isOverdue =
     task.dueDate &&

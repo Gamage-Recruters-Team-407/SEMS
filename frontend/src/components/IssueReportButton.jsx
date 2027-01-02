@@ -38,9 +38,9 @@ const IssueReportButton = () => {
 
   // Fetch issues when expanded
   useEffect(() => {
-    if (expanded) {
-      fetchIssues();
-    }
+    if (!expanded) return;
+    const timer = setTimeout(fetchIssues, 0);
+    return () => clearTimeout(timer);
   }, [expanded, fetchIssues]);
 
   const handleChange = (e) => {

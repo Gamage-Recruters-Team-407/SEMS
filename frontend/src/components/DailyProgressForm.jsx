@@ -200,55 +200,45 @@ const DailyProgressForm = ({ joiningDate }) => {
   }, []);
 
   useEffect(() => {
-    fetchTodayReport();
-    fetchWeekReports();
+    const timer = setTimeout(() => {
+      fetchTodayReport();
+      fetchWeekReports();
+    }, 0);
+    return () => clearTimeout(timer);
   }, [fetchTodayReport, fetchWeekReports]);
 
-  // Pre-fill form when entering edit mode from an existing report
-  useEffect(() => {
-    if (editMode && existing) {
-      setForm({
-        date: existing.date,
-        startTime: existing.startTime || "",
-        endTime: existing.endTime || "",
-        totalHours: existing.totalHours || "",
-        teamPosition: existing.teamPosition || "",
-        workedOnTasks: existing.workedOnTasks !== false,
-        tasks: existing.tasks?.length ? existing.tasks : [emptyTask()],
-        challengesIssues: existing.challengesIssues || "",
-        dependenciesAssistance: existing.dependenciesAssistance || "",
-        plannedTasksTomorrow: existing.plannedTasksTomorrow || "",
-        additionalNotes: existing.additionalNotes || "",
-      });
-    } else if (editMode && !existing) {
-      setForm(emptyForm());
-    }
-  }, [editMode, existing]);
+  const startEditing = () => {
+    setForm({
+      date: existing.date,
+      startTime: existing.startTime || "",
+      endTime: existing.endTime || "",
+      totalHours: calcTotalHours(existing.startTime, existing.endTime),
+      teamPosition: existing.teamPosition || "",
+      workedOnTasks: existing.workedOnTasks !== false,
+      tasks: existing.tasks?.length ? existing.tasks : [emptyTask()],
+      challengesIssues: existing.challengesIssues || "",
+      dependenciesAssistance: existing.dependenciesAssistance || "",
+      plannedTasksTomorrow: existing.plannedTasksTomorrow || "",
+      additionalNotes: existing.additionalNotes || "",
+    });
+    setEditMode(true);
+    setSuccessMsg("");
+  };
 
-  // Auto-calculate total hours when start time or end time changes
-  useEffect(() => {
-    if (form.startTime && form.endTime) {
-      const hours = calcTotalHours(form.startTime, form.endTime);
-      setForm((prev) => ({ ...prev, totalHours: hours }));
-      if (hours) {
-        setErrors((prev) => {
-          const n = { ...prev };
-          delete n.totalHours;
-          delete n.endTime;
-          return n;
-        });
-      }
-    } else {
-      setForm((prev) => ({ ...prev, totalHours: "" }));
-    }
-  }, [form.startTime, form.endTime]);
-
-
-
-  // ── Field helpers ──────────────────────────────────────────────────────────
   const setField = (field, value) => {
-    setForm((prev) => ({ ...prev, [field]: value }));
-    setErrors((prev) => { const n = { ...prev }; delete n[field]; return n; });
+    const next = { ...form, [field]: value };
+    const timeChanged = field === "startTime" || field === "endTime";
+    if (timeChanged) next.totalHours = calcTotalHours(next.startTime, next.endTime);
+    setForm(next);
+    setErrors(prev => {
+      const updated = { ...prev };
+      delete updated[field];
+      if (timeChanged && next.totalHours) {
+        delete updated.totalHours;
+        delete updated.endTime;
+      }
+      return updated;
+    });
   };
 
   const handleDateChange = async (newDate) => {
@@ -415,7 +405,7 @@ const DailyProgressForm = ({ joiningDate }) => {
         <div className="flex items-center gap-3 mt-2 flex-wrap">
           {!isPastReport && (
             <button
-              onClick={() => { setEditMode(true); setSuccessMsg(""); }}
+              onClick={startEditing}
               className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-xl transition"
             >
               Edit Report
